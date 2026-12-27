@@ -1,0 +1,7 @@
+name = "fidetv-whatsapp-manager"
+pages_build_output_dir = "."
+compatibility_date = "2026-12-01"
+
+# Secrets (set in Cloudflare dashboard / wrangler pages secret put — never commit):
+#   WHATSAPP_VERIFY_TOKEN, WHATSAPP_ACCESS_TOKEN,
+#   WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_APP_SECRET
