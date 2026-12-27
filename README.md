@@ -5,19 +5,34 @@ Original code by FideTV Media Studio — feature-inspired by public WhatsApp
 automation tools, no third-party code copied.
 
 ## What it does
-- Dashboard with pipeline stats
-- Contacts: import paste / CSV / VCF, Nigerian number normalisation, dedupe,
-  saved name vs WhatsApp display name vs confirmed real name, opt-in/opt-out,
-  CSV + vCard (real names) export
+Full SaaS-style sidebar app (original implementation; feature flow comparable
+to public WhatsApp automation tools, no third-party code/assets/text copied):
+- Dashboard: pipeline stats, 7-day activity chart, onboarding checklist,
+  recent contacts, live connection status
+- Connect: honest official-API connection flow + checklist (no fake QR login)
+- Contacts: import paste / CSV / VCF with groups + tags, Nigerian number
+  normalisation, dedupe, saved vs display vs confirmed real name,
+  opt-in/opt-out, search/filter, CSV + vCard (real names) export
 - Greeting queue: gradual daily limit, pre-filled `wa.me` links the owner taps
   to send personally — no unofficial automation, no bulk blasting
 - Inbox: paste an incoming message; STOP/START and "my name is ..." handled,
-  keyword rules prepare a one-tap reply
-- Keyword auto-reply rules + message templates
-- Broadcast planner: opted-in contacts split into 256-person lists
-- Official WhatsApp Cloud API setup screen (IDs only) + server-side webhook
-  (`/api/webhook`) with verify-token and optional signature checking
-- Optional local access PIN; all data stays in the browser (localStorage)
+  workflows + keyword rules prepare a one-tap reply
+- Campaigns: opted-in audiences (all / confirmed / group), scheduling,
+  gradual one-tap sending with progress, broadcast planner (256-person lists)
+- Automations: keyword auto-reply rules + message templates + stats
+- Workflow builder: trigger → condition → action (reply / tag / group),
+  with a message tester; runs in Inbox matching
+- Lead pages: save-my-number page designer with preview, share link,
+  embed code and downloadable standalone HTML
+- Analytics: reactivation funnel, per-group and campaign performance
+- Integrations: Cloud API, Google Contacts/Sheets exports, website embed
+- API Gateway: official Cloud API setup (IDs only), webhook URL + verify
+  token generator, server health (`/api/health`), example webhook event,
+  template cost calculator; server-side webhook (`/api/webhook`) with
+  verify-token and optional signature checking
+- Settings: business number/name, save-my-number link, local PIN,
+  backup/restore JSON, danger zone
+- All data stays in the browser (localStorage); older saves auto-migrate
 
 ## Safety rules built in
 - No QR-session/unofficial automation (ban risk)

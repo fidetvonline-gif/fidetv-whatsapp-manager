@@ -1,92 +1,140 @@
 <!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FideTV WhatsApp Manager</title>
-<meta name="description" content="FideTV's own WhatsApp contact reactivation and auto-reply manager. Gradual, opt-in, official API ready.">
-<link rel="manifest" href="manifest.webmanifest">
-<meta name="theme-color" content="#075e54">
+<meta name="description" content="FideTV WhatsApp automation manager: contacts, campaigns, automations, lead pages and official Cloud API connection. Gradual, opt-in, no unofficial blasting.">
+<link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#075e54">
 <style>
-:root{--g:#075e54;--g2:#128c7e;--acc:#25d366;--bg:#f0f2f5;--card:#fff;--ink:#111b21;--mut:#667781;--line:#e9edef;--bad:#c0392b;--warn:#b7791f}
+:root{--g:#075e54;--g2:#128c7e;--acc:#25d366;--bg:#eef2f1;--card:#fff;--ink:#111b21;--mut:#667781;--line:#e3eae8;--bad:#c0392b;--warn:#b7791f;--side:#0b2e2a}
 *{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
-header{background:var(--g);color:#fff;padding:14px 18px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
-header h1{font-size:19px;margin:0}header .sub{font-size:12px;opacity:.85}
-nav{display:flex;gap:6px;flex-wrap:wrap;padding:10px 14px;background:#fff;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
-nav button{border:1px solid var(--line);background:#fff;padding:8px 13px;border-radius:20px;cursor:pointer;font-size:14px}
-nav button.on{background:var(--g2);color:#fff;border-color:var(--g2)}
-main{max-width:1100px;margin:0 auto;padding:16px}
+#gate{position:fixed;inset:0;background:var(--g);display:none;align-items:center;justify-content:center;z-index:50}
+#gate .box{background:#fff;border-radius:14px;padding:26px;width:min(92vw,360px);text-align:center}
+.app{display:flex;min-height:100vh}
+aside{width:230px;background:var(--side);color:#dff3ee;padding:18px 12px;position:sticky;top:0;height:100vh;overflow:auto;flex:0 0 auto}
+aside .brand{font-weight:800;font-size:18px;padding:4px 10px}aside .brand small{display:block;font-weight:400;font-size:11px;opacity:.75;margin-top:3px}
+aside nav{margin-top:18px;display:flex;flex-direction:column;gap:3px}
+aside nav button{background:none;border:0;color:#cfe8e1;text-align:left;padding:10px 12px;border-radius:9px;cursor:pointer;font-size:14px}
+aside nav button:hover{background:rgba(255,255,255,.08)}aside nav button.on{background:var(--g2);color:#fff;font-weight:700}
+aside .conn{margin-top:18px;background:rgba(255,255,255,.07);border-radius:10px;padding:11px;font-size:12px;line-height:1.5}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#f1c40f;margin-right:6px}.dot.ok{background:var(--acc)}
+main{flex:1;padding:20px;max-width:1180px;margin:0 auto;width:100%}
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.top h1{font-size:22px;margin:0}.top .sub{color:var(--mut);font-size:13px}
 section{display:none}section.on{display:block}
-.card{background:var(--card);border-radius:12px;padding:16px;margin-bottom:14px;box-shadow:0 1px 2px rgba(0,0,0,.06)}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.card{background:var(--card);border-radius:13px;padding:17px;margin-bottom:14px;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:12px;margin-bottom:14px}
 .stat b{font-size:28px;display:block}.stat span{color:var(--mut);font-size:13px}
-h2{margin:4px 0 12px;font-size:17px}h3{margin:14px 0 8px;font-size:15px}
-p,li{font-size:14px;line-height:1.5}.mut{color:var(--mut);font-size:13px}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:850px){.cols{grid-template-columns:1fr}}
+h2{margin:4px 0 12px;font-size:17px}h3{margin:15px 0 8px;font-size:15px}
+p,li{font-size:14px;line-height:1.55}.mut{color:var(--mut);font-size:13px}
 input,textarea,select{width:100%;padding:10px;border:1px solid #cfd8dc;border-radius:8px;font-size:14px;margin:4px 0 10px;background:#fff}
-textarea{min-height:90px}label{font-size:13px;font-weight:600}
+textarea{min-height:86px}label{font-size:13px;font-weight:600}
 .btn{background:var(--g2);color:#fff;border:0;padding:10px 16px;border-radius:8px;cursor:pointer;font-size:14px;text-decoration:none;display:inline-block}
 .btn.alt{background:#fff;color:var(--g);border:1px solid var(--g2)}.btn.danger{background:var(--bad)}.btn.small{padding:6px 10px;font-size:13px}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row>*{flex:1}.row .btn{flex:0 0 auto}
 table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
-.pill{display:inline-block;padding:2px 8px;border-radius:12px;background:#e7f6ec;font-size:12px}.pill.warn{background:#fdf3e0}.pill.bad{background:#fdecea}
+.pill{display:inline-block;padding:2px 8px;border-radius:12px;background:#e7f6ec;font-size:12px}.pill.warn{background:#fdf3e0}.pill.bad{background:#fdecea}.pill.grey{background:#eef2f1}
 .notice{border-left:4px solid var(--warn);background:#fffaf0;padding:10px 12px;border-radius:6px;font-size:14px}
 .ok{border-left-color:var(--acc);background:#f2fbf5}
-footer{text-align:center;padding:22px;color:var(--mut);font-size:13px}footer a{color:var(--g);text-decoration:none;font-weight:600}
-#gate{position:fixed;inset:0;background:var(--g);display:none;align-items:center;justify-content:center;z-index:50}
-#gate .box{background:#fff;border-radius:14px;padding:26px;width:min(92vw,360px);text-align:center}
-@media(max-width:640px){table{font-size:12px}th:nth-child(3),td:nth-child(3){display:none}}
-</style>
-</head>
-<body>
+.bar{height:10px;background:#e7efec;border-radius:6px;overflow:hidden}.bar i{display:block;height:100%;background:var(--g2)}
+.chart{display:flex;align-items:flex-end;gap:8px;height:130px;padding-top:10px}
+.chart .col{flex:1;text-align:center;font-size:11px;color:var(--mut)}
+.chart .col i{display:block;background:linear-gradient(180deg,var(--acc),var(--g2));border-radius:5px 5px 0 0;margin:0 auto 5px;width:70%;min-height:3px}
+.step{display:flex;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);font-size:14px;align-items:flex-start}
+.step input{width:auto;margin-top:3px}
+.flow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px}
+.flow .node{background:#e7f6ec;border:1px solid #bfe6cf;padding:8px 12px;border-radius:9px;font-weight:600}
+.flow .arr{color:var(--mut)}
+.leadprev{background:linear-gradient(160deg,var(--g),var(--g2));color:#fff;border-radius:16px;padding:28px;text-align:center}
+.leadprev h2{font-size:24px}.leadprev .btn{background:var(--acc);color:#06351f;font-weight:800}
+code{background:#eef2f1;padding:1px 5px;border-radius:4px;font-size:12px;word-break:break-all}
+footer{text-align:center;padding:20px;color:var(--mut);font-size:13px}footer a{color:var(--g);font-weight:600;text-decoration:none}
+@media(max-width:760px){aside{width:64px;padding:14px 6px}aside .brand small,aside nav button span,aside .conn{display:none}
+aside nav button{text-align:center;font-size:17px;padding:11px 4px}main{padding:13px}th:nth-child(3),td:nth-child(3){display:none}}
+</style></head><body>
 <div id="gate"><div class="box"><h2>FideTV WhatsApp Manager</h2><p class="mut">Enter your access PIN. Your data stays in this browser.</p>
 <input id="pinInput" type="password" inputmode="numeric" placeholder="PIN" autocomplete="current-password">
 <button class="btn" id="pinBtn" style="width:100%">Unlock</button><p class="mut" id="pinMsg"></p></div></div>
 
-<header><div><h1>FideTV WhatsApp Manager</h1><div class="sub">Gradual reactivation &middot; real names &middot; opt-in only &middot; official API ready</div></div>
-<div class="sub" id="hdrStats"></div></header>
-<nav id="tabs"></nav>
+<div class="app">
+<aside>
+ <div class="brand">💬 FideTV<small>WhatsApp Manager</small></div>
+ <nav id="tabs"></nav>
+ <div class="conn" id="connBox"><span class="dot"></span>Checking connection…</div>
+</aside>
 <main>
+<div class="top"><div><h1 id="pageTitle">Dashboard</h1><div class="sub" id="hdrStats"></div></div>
+<button class="btn alt small" id="exportBackup">⬇ Backup data</button></div>
+
+<!-- DASHBOARD -->
 <section id="tab-dashboard">
  <div class="grid" id="stats"></div>
- <div class="card"><h2>How this protects your line</h2>
- <ul><li>No unofficial automation, no QR-session bots, no bulk blasting.</li>
- <li>Greetings open in WhatsApp for <b>you</b> to tap send — gradual daily queue.</li>
- <li>Replies are matched to keyword rules here; you send with one tap.</li>
- <li>When the official WhatsApp Cloud API is connected (dedicated number + webhook), replies inside the 24-hour service window can be automated server-side. The access token never lives in this page.</li>
- <li>Anyone who replies STOP is opted out and never queued again.</li></ul>
- <p class="notice">Data in this build is stored <b>only in your browser</b> (localStorage). Nothing is uploaded. Export regularly.</p></div>
+ <div class="cols">
+  <div class="card"><h2>Activity — last 7 days</h2><div class="chart" id="chart"></div>
+   <p class="mut">Greetings sent + inbox replies handled in this manager.</p></div>
+  <div class="card"><h2>Getting started</h2><div id="onboard"></div></div>
+ </div>
+ <div class="cols">
+  <div class="card"><h2>Recent contacts</h2><div id="recentContacts"></div></div>
+  <div class="card"><h2>WhatsApp connection</h2><div id="dashConn"></div>
+   <p class="mut">Official Cloud API only. There is no QR-session login here — QR bots risk your business number being banned.</p></div>
+ </div>
+ <div class="card"><h2>How this protects your line</h2><ul>
+  <li>No unofficial automation, no QR-session bots, no bulk blasting.</li>
+  <li>Greetings and campaign messages open in WhatsApp for <b>you</b> to tap send — gradual daily queue.</li>
+  <li>Keyword rules prepare replies here; with the official API connected, replies inside the 24-hour service window run server-side via the webhook. The access token never lives in this page.</li>
+  <li>Anyone who replies STOP is opted out and never queued again.</li></ul>
+  <p class="notice">Data is stored <b>only in your browser</b> (localStorage). Nothing is uploaded. Use Backup regularly.</p></div>
 </section>
 
+<!-- CONNECT -->
+<section id="tab-connect">
+ <div class="card"><h2>Connect WhatsApp — official way</h2>
+ <p>Some tools show a QR code to link your phone like WhatsApp Web and then automate it. That is unofficial, breaks WhatsApp's terms, and can get a business number banned — so this manager deliberately does <b>not</b> do that.</p>
+ <p><b>Two safe modes:</b></p><ul>
+ <li><b>Now (no API):</b> greeting queue, campaigns and replies open in your WhatsApp with the message pre-filled; you tap send. Nothing sends by itself.</li>
+ <li><b>Official Cloud API:</b> Meta app + free test number first, then your dedicated business number. Incoming messages hit the webhook below; auto-replies inside the 24-hour window run on the server.</li></ul>
+ <div id="connectSteps"></div></div>
+ <div class="card"><h2>Connection status</h2><div id="healthBox"><p class="mut">Checking server…</p></div>
+ <button class="btn alt small" id="recheckHealth">Re-check</button></div>
+</section>
+
+<!-- CONTACTS -->
 <section id="tab-contacts">
  <div class="card"><h2>Import contacts</h2>
  <label>Paste numbers (one per line, optionally "Name, 0803...")</label>
  <textarea id="pasteBox" placeholder="Adaeze Okafor, 08031234567&#10;08039876543"></textarea>
+ <div class="row"><div><label>Group for these</label><input id="importGroup" placeholder="e.g. WhatsApp TV"></div>
+ <div><label>Tags (comma separated)</label><input id="importTags" placeholder="e.g. 2026, greeting"></div></div>
  <div class="row"><button class="btn" id="importPaste">Import pasted</button>
  <label class="btn alt" style="text-align:center">Import CSV / VCF file<input type="file" id="fileInput" accept=".csv,.vcf,.txt" hidden></label></div>
  <p class="mut" id="importMsg"></p></div>
- <div class="card"><h2>Contacts</h2>
- <div class="row"><input id="search" placeholder="Search name or number..." style="flex:3">
- <select id="filterStatus"><option value="">All statuses</option><option>pending</option><option>greeted</option><option>replied</option><option>confirmed</option><option>opted-out</option><option>skipped</option></select></div>
+ <div class="card"><h2>All contacts</h2>
+ <div class="row"><input id="search" placeholder="Search name, number, tag…" style="flex:3">
+ <select id="filterStatus"><option value="">All statuses</option><option>pending</option><option>greeted</option><option>replied</option><option>confirmed</option><option>opted-out</option><option>skipped</option></select>
+ <select id="filterGroup"><option value="">All groups</option></select></div>
  <div class="row"><button class="btn alt small" id="exportCsv">Export CSV</button>
  <button class="btn alt small" id="exportVcf">Export vCard (real names)</button>
  <button class="btn alt small" id="clearAll">Clear all data</button></div>
- <div style="overflow:auto"><table><thead><tr><th>Name (saved / real)</th><th>Phone</th><th>Status</th><th>Actions</th></tr></thead>
+ <div style="overflow:auto"><table><thead><tr><th>Name (saved / real)</th><th>Phone</th><th>Group · Tags</th><th>Status</th><th>Actions</th></tr></thead>
  <tbody id="contactRows"></tbody></table></div><p class="mut" id="contactCount"></p></div>
 </section>
 
+<!-- QUEUE -->
 <section id="tab-queue">
  <div class="card"><h2>Greeting queue</h2>
  <label>Greeting message — use {name} for their name</label><textarea id="greetTpl"></textarea>
  <div class="row"><div><label>Daily limit</label><input id="dailyLimit" type="number" min="1" max="500"></div>
  <div><label>Greeted today</label><input id="greetedToday" readonly></div></div>
  <button class="btn" id="saveQueueCfg">Save</button>
- <p class="mut">Tap “Open in WhatsApp”, send the pre-filled message yourself, then it is marked greeted. Keep it gradual and personal — that is what keeps the number safe.</p></div>
+ <p class="mut">Tap “Open in WhatsApp”, send the pre-filled message yourself, then it is marked greeted. Gradual and personal keeps the number safe.</p></div>
  <div class="card"><h2>Next in queue</h2><div id="queueList"></div></div>
 </section>
 
+<!-- INBOX -->
 <section id="tab-inbox">
  <div class="card"><h2>Inbox — match a reply</h2>
- <p class="mut">Paste a message someone sent you. It is matched to the contact, STOP/START and “my name is …” are handled, and the best keyword rule prepares your reply.</p>
+ <p class="mut">Paste a message someone sent you. It is matched to the contact, STOP/START and “my name is …” are handled, workflow + keyword rules prepare your reply.</p>
  <div class="row"><div><label>Sender phone</label><input id="inPhone" placeholder="0803..."></div>
  <div><label>WhatsApp display name (if you see it)</label><input id="inDisplay" placeholder="Optional"></div></div>
  <label>Their message</label><textarea id="inMsg" placeholder="e.g. My name is Chiamaka Eze, please save my number"></textarea>
@@ -95,55 +143,138 @@ footer{text-align:center;padding:22px;color:var(--mut);font-size:13px}footer a{c
  <div class="card"><h2>Recent inbox activity</h2><div id="inboxLog"></div></div>
 </section>
 
-<section id="tab-rules">
+<!-- CAMPAIGNS -->
+<section id="tab-campaigns">
+ <div class="card"><h2>Create campaign</h2>
+ <p class="notice">Campaigns go only to <b>opted-in</b> contacts (replied/confirmed, never opted-out), sent gradually one tap at a time — or as a 256-person broadcast list. No cold blasting.</p>
+ <label>Campaign name</label><input id="campName" placeholder="e.g. New Year greeting 2027">
+ <div class="row"><div><label>Audience</label><select id="campAudience">
+   <option value="optedin">All opted-in</option><option value="confirmed">Confirmed real names</option>
+   <option value="group">One group (below)</option></select></div>
+ <div><label>Group</label><select id="campGroup"></select></div>
+ <div><label>Schedule (optional)</label><input id="campWhen" type="datetime-local"></div></div>
+ <label>Message ({name} supported)</label><textarea id="campMsg"></textarea>
+ <div class="row"><button class="btn" id="createCamp">Create campaign</button>
+ <button class="btn alt" id="campFromTpl">Use greeting template</button></div>
+ <p class="mut" id="campMsgOut"></p></div>
+ <div class="card"><h2>All campaigns</h2><div id="campList"></div></div>
+ <div class="card"><h2>Broadcast lists (256 per list)</h2>
+ <p class="mut">WhatsApp broadcast lists only reach people who saved your number. Download a list, create it in WhatsApp Business, send once.</p>
+ <div id="broadcastPlan"></div></div>
+</section>
+
+<!-- AUTOMATIONS -->
+<section id="tab-automations">
+ <div class="grid" id="autoStats"></div>
  <div class="card"><h2>Keyword auto-reply rules</h2><div id="ruleList"></div>
- <h3>Add rule</h3><div class="row"><div><label>Keywords (comma separated)</label><input id="ruleKeys" placeholder="price, cost, how much"></div></div>
- <label>Reply</label><textarea id="ruleReply"></textarea><button class="btn" id="addRule">Add rule</button></div>
+ <h3>Create auto-response</h3><label>Keywords (comma separated)</label><input id="ruleKeys" placeholder="price, cost, how much">
+ <label>Reply ({name} supported)</label><textarea id="ruleReply"></textarea><button class="btn" id="addRule">Add rule</button></div>
  <div class="card"><h2>Message templates</h2><div id="tplList"></div>
  <h3>Add template</h3><label>Name</label><input id="tplName"><label>Text ({name} supported)</label><textarea id="tplText"></textarea>
  <button class="btn" id="addTpl">Add template</button></div>
 </section>
 
-<section id="tab-broadcast">
- <div class="card"><h2>Broadcast planner (256 per list)</h2>
- <p class="notice">WhatsApp broadcast lists only reach people who have saved your number. Plan small, opted-in lists — never blast cold contacts.</p>
- <div id="broadcastPlan"></div></div>
+<!-- WORKFLOW -->
+<section id="tab-workflow">
+ <div class="card"><h2>Workflow builder</h2>
+ <p class="mut">Trigger → condition → action. Workflows run when you match a message in the Inbox (and server-side once the official API webhook is connected).</p>
+ <div class="row"><div><label>Workflow name</label><input id="wfName" placeholder="e.g. Website enquiry"></div>
+ <div><label>Trigger keyword</label><input id="wfTrigger" placeholder="website"></div></div>
+ <div class="row"><div><label>Condition</label><select id="wfCond">
+   <option value="always">Always</option><option value="optedin">Only if opted in</option>
+   <option value="newname">Only if they gave their name</option></select></div>
+ <div><label>Action</label><select id="wfAction">
+   <option value="reply">Send reply</option><option value="tag">Add tag</option>
+   <option value="group">Move to group</option></select></div></div>
+ <label>Reply text / tag / group name</label><textarea id="wfValue"></textarea>
+ <button class="btn" id="addWf">Create workflow</button></div>
+ <div class="card"><h2>Active workflows</h2><div id="wfList"></div>
+ <h3>Test a message</h3><div class="row"><input id="wfTest" placeholder="Type a pretend incoming message…" style="flex:3">
+ <button class="btn alt" id="wfTestBtn">Test</button></div><div id="wfTestOut"></div></div>
 </section>
 
+<!-- LEAD PAGES -->
+<section id="tab-leadpages">
+ <div class="cols">
+ <div class="card"><h2>Lead page designer</h2>
+ <label>Headline</label><input id="leadTitle">
+ <label>Sub-text</label><textarea id="leadSub"></textarea>
+ <label>Button text</label><input id="leadBtn">
+ <label>Pre-filled WhatsApp message</label><textarea id="leadMsg"></textarea>
+ <div class="row"><button class="btn" id="saveLead">Save</button>
+ <button class="btn alt" id="downloadLead">Download page (HTML)</button></div>
+ <h3>Share link</h3><input id="leadLink" readonly>
+ <h3>Embed code</h3><textarea id="leadEmbed" readonly></textarea>
+ <p class="mut" id="leadStats"></p></div>
+ <div class="card"><h2>Preview</h2><div class="leadprev" id="leadPrev"></div>
+ <p class="mut">People tap, message you first and save your number — that first message also opens the free 24-hour service window.</p></div>
+ </div>
+</section>
+
+<!-- ANALYTICS -->
+<section id="tab-analytics">
+ <div class="grid" id="anStats"></div>
+ <div class="cols"><div class="card"><h2>Reactivation funnel</h2><div id="funnel"></div></div>
+ <div class="card"><h2>By group</h2><div id="byGroup"></div></div></div>
+ <div class="card"><h2>Campaign performance</h2><div id="campPerf"></div></div>
+</section>
+
+<!-- INTEGRATIONS -->
+<section id="tab-integrations">
+ <div class="card"><h2>Connected apps</h2><div id="intList"></div></div>
+ <div class="card"><h2>Available integrations</h2><ul>
+ <li><b>Google Contacts</b> — export the real-names vCard (Contacts tab) and import it; names come back as “FideTV - Real Name”.</li>
+ <li><b>Google Sheets / Excel</b> — CSV export of contacts and broadcast lists.</li>
+ <li><b>Your website</b> — lead-page embed code (Lead Pages tab).</li>
+ <li><b>Meta WhatsApp Cloud API</b> — webhook below; server-side secrets only.</li></ul></div>
+</section>
+
+<!-- API GATEWAY -->
 <section id="tab-api">
- <div class="card"><h2>Official WhatsApp Cloud API — free setup</h2>
- <ol>
- <li>Register as a Meta developer and verify your account (SMS code or card) at developers.facebook.com.</li>
- <li>Create an app &rarr; add the <b>WhatsApp</b> product. Meta gives a free <b>test number</b> and test recipients — no payment, no card.</li>
+ <div class="card"><h2>Official WhatsApp Cloud API — free setup</h2><ol>
+ <li>Register as a Meta developer and verify your account at developers.facebook.com.</li>
+ <li>Create an app → add the <b>WhatsApp</b> product. Meta gives a free <b>test number</b> — no payment, no card.</li>
  <li>Copy the <b>Phone Number ID</b> and <b>WhatsApp Business Account ID</b> below (IDs only — never paste the access token into this page).</li>
- <li>Set the webhook callback to the URL below and the verify token as a server secret (<code>WHATSAPP_VERIFY_TOKEN</code> in Cloudflare Pages settings). The token and access token live server-side only.</li>
- <li>Free tier reality: service replies within the 24-hour window after a user messages you are the free route. Marketing/template messages to thousands are paid per message and are <b>not</b> enabled here.</li>
- </ol>
+ <li>Set the webhook callback + verify token in Meta; save the same verify token and the access token as <b>server secrets</b> in Cloudflare Pages (<code>WHATSAPP_VERIFY_TOKEN</code>, <code>WHATSAPP_ACCESS_TOKEN</code>, <code>WHATSAPP_PHONE_NUMBER_ID</code>).</li>
+ <li>Free reality: service replies within 24 hours after a user messages you are the free route. Marketing templates to thousands are paid per message and are <b>not</b> enabled here.</li></ol>
  <label>WhatsApp Business Account ID</label><input id="wabaId" placeholder="e.g. 1234567890">
  <label>Phone Number ID</label><input id="phoneId" placeholder="e.g. 9876543210">
  <label>Webhook callback URL</label><input id="webhookUrl" readonly>
- <label>Webhook verify token (generate, then save the same value as a Cloudflare secret)</label>
+ <label>Webhook verify token (generate, then save same value as Cloudflare secret)</label>
  <div class="row"><input id="verifyToken" readonly style="flex:3"><button class="btn alt" id="genToken">Generate</button></div>
  <button class="btn" id="saveApi">Save API IDs</button> <span class="mut" id="apiMsg"></span>
- <h3>Template cost check (paid route — for awareness only)</h3>
+ <h3>Server health</h3><div id="apiHealth"><p class="mut">—</p></div>
+ <h3>Example webhook event (what Meta sends)</h3>
+ <textarea readonly rows="6">POST /api/webhook
+{ "entry": [{ "changes": [{ "value": { "messages": [
+  { "from": "2348030000000", "type": "text",
+    "text": { "body": "My name is Adaeze Okafor" } } ] } }] }] }</textarea>
+ <p class="mut">The webhook verifies Meta's signature when <code>WHATSAPP_APP_SECRET</code> is set, honours STOP, captures “my name is …”, and replies to keyword rules inside the service window.</p>
+ <h3>Template cost check (paid route — awareness only)</h3>
  <div class="row"><div><label>Recipients</label><input id="costN" type="number" value="8000"></div>
  <div><label>Est. marketing cost (USD)</label><input id="costOut" readonly></div></div>
  <p class="mut">At the quoted Nigeria marketing rate of $0.0516/message. This manager does not send paid templates.</p></div>
 </section>
 
+<!-- SETTINGS -->
 <section id="tab-settings">
- <div class="card"><h2>Settings</h2>
+ <div class="card"><h2>Account information</h2>
  <label>Your WhatsApp number (the one people should save, international format)</label>
  <input id="ownNumber" placeholder="234803...">
+ <label>Business display name</label><input id="bizName" placeholder="FideTV">
  <button class="btn" id="saveSettings">Save settings</button>
- <h3>Save-my-number card</h3><p class="mut">Share this link so people can message you first and save your contact:</p>
- <input id="saveLink" readonly>
- <h3>Access PIN</h3><p class="mut">Optional local gate for this browser. It protects the screen, not the data file — keep exports private.</p>
+ <h3>Save-my-number link</h3><input id="saveLink" readonly></div>
+ <div class="card"><h2>Security</h2>
+ <p class="mut">Optional local PIN gate for this browser. It protects the screen, not the data file — keep exports private. API tokens are never stored here.</p>
  <div class="row"><input id="newPin" type="password" inputmode="numeric" placeholder="New PIN (blank = none)"><button class="btn alt" id="setPin">Set PIN</button></div>
- </div>
+ <h3>Backup / restore</h3>
+ <div class="row"><button class="btn alt" id="exportBackup2">Download backup (JSON)</button>
+ <label class="btn alt" style="text-align:center">Restore backup<input type="file" id="restoreFile" accept=".json" hidden></label></div>
+ <p class="mut" id="restoreMsg"></p></div>
+ <div class="card"><h2>Danger zone</h2>
+ <button class="btn danger" id="clearAll2">Delete all local data</button></div>
 </section>
-</main>
-<footer>&copy; <span id="yr"></span> <a href="https://fidelissibe.fidetv.online/" target="_blank" rel="noopener">FideTV Media Studio</a> &middot; FideTV WhatsApp Manager</footer>
+</main></div>
+<footer>&copy; <span id="yr"></span> <a href="https://fidelissibe.fidetv.online/" target="_blank" rel="noopener">FideTV Media Studio</a> · FideTV WhatsApp Manager · <a href="https://fidetv.online/" target="_blank" rel="noopener">fidetv.online</a></footer>
 <script src="app.js"></script>
-</body>
-</html>
+</body></html>
