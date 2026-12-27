@@ -29,7 +29,34 @@ db.campaigns=db.campaigns||[];db.workflows=db.workflows||[];db.activity=db.activ
 db.lead=db.lead||{title:"Save the FideTV number",sub:"Tap below, send the message, and save this number so you never miss FideTV updates.",btn:"💬 Chat on WhatsApp",msg:"Hello FideTV, I have saved your number. My name is ",visits:0};
 db.checks=db.checks||{};
 db.contacts.forEach(c=>{c.group=c.group||"";c.tags=c.tags||[]});
-const save=()=>localStorage.setItem(KEY,JSON.stringify(db));
+const save=()=>{localStorage.setItem(KEY,JSON.stringify(db));scheduleSync()};
+/* Backend sync: D1 via /api/state when available; localStorage = offline cache/fallback. */
+let _syncTimer=null,_backend=false,_syncing=false;
+function scheduleSync(){if(!_backend)return;clearTimeout(_syncTimer);
+ _syncTimer=setTimeout(syncToServer,800)}
+async function syncToServer(){if(!_backend||_syncing)return;_syncing=true;
+ try{const{pinHash:_d,...cfg}=db.cfg;
+  await fetch("/api/state",{method:"PUT",headers:{"Content-Type":"application/json"},
+   body:JSON.stringify({state:{...db,cfg}})})}catch(e){/* offline: local cache kept */}
+ _syncing=false}
+async function initBackend(){
+ try{const a=await(await fetch("/api/auth/status")).json();
+  if(!a.ok)return;
+  if(a.authRequired&&!a.authenticated){window._serverAuth=true;
+   $("#gate").style.display="flex";
+   $("#pinMsg").textContent="Server PIN required (data now lives in Cloudflare D1).";return}
+  await loadServerState(a)}catch(e){/* offline/local mode */}}
+async function loadServerState(auth){
+ const r=await fetch("/api/state");if(!r.ok)return;
+ const{state}=await r.json();_backend=true;window._backend=true;
+ const serverEmpty=!state.contacts.length&&!state.campaigns.length;
+ const localHas=db.contacts.length||db.campaigns.length;
+ if(serverEmpty&&localHas){await syncToServer();
+  $("#connBox").innerHTML='<span class="dot ok"></span>Backend connected — local data migrated to D1';return}
+ const keepPin=db.cfg.pinHash;
+ db={...db,...state,cfg:{...db.cfg,...state.cfg,pinHash:keepPin}};
+ localStorage.setItem(KEY,JSON.stringify(db));render();
+ $("#connBox").innerHTML='<span class="dot ok"></span>Backend connected (Cloudflare D1)'}
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function log(type){db.activity.push({type,at:Date.now()});if(db.activity.length>2000)db.activity=db.activity.slice(-2000)}
 function normPhone(raw){let d=String(raw||"").replace(/[^\d]/g,"");
@@ -252,7 +279,7 @@ function renderCfg(){
  $("#webhookUrl").value=location.origin+"/api/webhook";
  const n=Number($("#costN").value||0);$("#costOut").value="$"+(n*0.0516).toFixed(2)}
 async function checkHealth(){try{const r=await fetch("/api/health");const h=await r.json();window._health=h;
-  const txt=h.apiConnected?"Official API connected (server)":h.webhookConfigured?"Webhook configured — API token not set yet":"One-tap mode — official API not connected yet";
+  const txt=(h.dbConnected?"D1 backend connected · ":"")+ (h.apiConnected?"Official API connected (server)":h.webhookConfigured?"Webhook configured — API token not set yet":"One-tap mode — official API not connected yet");
   $("#connBox").innerHTML=`<span class="dot ${h.apiConnected?"ok":""}"></span>${txt}`;
   const html=`<p class="notice ${h.apiConnected?"ok":""}">${txt}.<br>
    <span class="mut">Webhook: <code>${location.origin}/api/webhook</code> · verify token ${h.webhookConfigured?"set on server ✓":"not set on server yet"}</span></p>`;
@@ -403,10 +430,21 @@ $("#saveSettings").onclick=()=>{db.cfg.ownNumber=$("#ownNumber").value.trim();
 async function sha(t){const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(t));
  return[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("")}
 $("#setPin").onclick=async()=>{const v=$("#newPin").value.trim();
+ if(_backend||window._serverAuth){try{
+   const a=await(await fetch("/api/auth/status")).json();
+   const ep=a.setupNeeded?"/api/auth/setup":"/api/auth/pin";
+   const r=await fetch(ep,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:v})});
+   const d=await r.json();alert(d.ok?(v?"Server PIN set.":"Server PIN removed."):(d.error||"PIN failed"));
+   if(d.ok&&a.setupNeeded){_backend=true;await loadServerState(a)}return}catch(e){}}
  db.cfg.pinHash=v?await sha(v):"";save();alert(v?"PIN set for this browser.":"PIN removed.")};
-$("#pinBtn").onclick=async()=>{
- if(await sha($("#pinInput").value.trim())===db.cfg.pinHash)$("#gate").style.display="none";
+$("#pinBtn").onclick=async()=>{const v=$("#pinInput").value.trim();
+ if(window._serverAuth){try{const r=await fetch("/api/auth/login",{method:"POST",
+   headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:v})});
+   if(r.ok){$("#gate").style.display="none";window._serverAuth=false;
+    const a=await(await fetch("/api/auth/status")).json();await loadServerState(a);checkHealth();return}
+   $("#pinMsg").textContent="Wrong PIN.";return}catch(e){}}
+ if(await sha(v)===db.cfg.pinHash)$("#gate").style.display="none";
  else $("#pinMsg").textContent="Wrong PIN."};
 if(db.cfg.pinHash)$("#gate").style.display="flex";
 $("#yr").textContent=new Date().getFullYear();
-render();checkHealth();
+render();checkHealth();initBackend();

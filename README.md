@@ -32,7 +32,7 @@ to public WhatsApp automation tools, no third-party code/assets/text copied):
   verify-token and optional signature checking
 - Settings: business number/name, save-my-number link, local PIN,
   backup/restore JSON, danger zone
-- All data stays in the browser (localStorage); older saves auto-migrate
+- Data syncs to Cloudflare D1 backend; localStorage offline cache, older saves auto-migrate
 
 ## Safety rules built in
 - No QR-session/unofficial automation (ban risk)
@@ -50,3 +50,32 @@ to public WhatsApp automation tools, no third-party code/assets/text copied):
    `https://whatsapp.fidetv.online/api/webhook` and the same verify token.
 
 © FideTV Media Studio — https://fidelissibe.fidetv.online/
+
+## Backend (Cloudflare Pages Functions + D1)
+Own backend, no third-party code: `functions/api/[[path]].js` REST API +
+`functions/_lib/core.js`, schema `migrations/0001_init.sql`
+(contacts, messages, campaigns, rules, templates, workflows, activity,
+settings, sessions). Frontend syncs to D1 via `/api/state`, localStorage is
+offline cache/fallback; first connect migrates local data up automatically.
+Server PIN auth (hashed in D1 or `ADMIN_PIN` secret, HttpOnly session cookie).
+Official Cloud API send: `/api/send` (24h service window only),
+`/api/send-template` (opted-in only); webhook stores inbound messages,
+STOP/name capture, keyword+workflow auto-reply. No token in frontend.
+
+### One-time Cloudflare setup (dashboard)
+1. Workers & Pages -> D1 SQL Database -> Create database ->
+   name `fidetv-whatsapp-manager`.
+2. Pages project `fidetv-whatsapp-manager` -> Settings -> Bindings ->
+   Add -> D1 database -> Variable name `DB` -> select that database -> Save.
+   (Repeat for Preview if offered.) Redeploy latest production deployment.
+   Schema auto-creates on first API/health call; optionally run
+   `migrations/0001_init.sql` in D1 Console.
+3. Verify `https://whatsapp.fidetv.online/api/health` shows `"dbConnected":true`.
+4. Open the app -> Settings -> set server PIN (first time), then log in with it.
+5. Secrets (Settings -> Variables and Secrets): `WHATSAPP_VERIFY_TOKEN`,
+   later `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET`.
+   CLI alternative: `npx wrangler d1 create fidetv-whatsapp-manager`, put the
+   returned `database_id` in `wrangler.toml`, `npx wrangler d1 migrations apply
+   fidetv-whatsapp-manager --remote`.
+
+Tests: `node --experimental-sqlite tests/backend.test.mjs`

@@ -52,7 +52,7 @@ footer{text-align:center;padding:20px;color:var(--mut);font-size:13px}footer a{c
 @media(max-width:760px){aside{width:64px;padding:14px 6px}aside .brand small,aside nav button span,aside .conn{display:none}
 aside nav button{text-align:center;font-size:17px;padding:11px 4px}main{padding:13px}th:nth-child(3),td:nth-child(3){display:none}}
 </style></head><body>
-<div id="gate"><div class="box"><h2>FideTV WhatsApp Manager</h2><p class="mut">Enter your access PIN. Your data stays in this browser.</p>
+<div id="gate"><div class="box"><h2>FideTV WhatsApp Manager</h2><p class="mut">Enter your access PIN.</p>
 <input id="pinInput" type="password" inputmode="numeric" placeholder="PIN" autocomplete="current-password">
 <button class="btn" id="pinBtn" style="width:100%">Unlock</button><p class="mut" id="pinMsg"></p></div></div>
 
@@ -84,7 +84,7 @@ aside nav button{text-align:center;font-size:17px;padding:11px 4px}main{padding:
   <li>Greetings and campaign messages open in WhatsApp for <b>you</b> to tap send — gradual daily queue.</li>
   <li>Keyword rules prepare replies here; with the official API connected, replies inside the 24-hour service window run server-side via the webhook. The access token never lives in this page.</li>
   <li>Anyone who replies STOP is opted out and never queued again.</li></ul>
-  <p class="notice">Data is stored <b>only in your browser</b> (localStorage). Nothing is uploaded. Use Backup regularly.</p></div>
+  <p class="notice">Data syncs to your <b>Cloudflare D1 backend</b> when connected, with this browser as offline cache. Use Backup regularly.</p></div>
 </section>
 
 <!-- CONNECT -->
@@ -265,7 +265,7 @@ aside nav button{text-align:center;font-size:17px;padding:11px 4px}main{padding:
  <button class="btn" id="saveSettings">Save settings</button>
  <h3>Save-my-number link</h3><input id="saveLink" readonly></div>
  <div class="card"><h2>Security</h2>
- <p class="mut">Optional local PIN gate for this browser. It protects the screen, not the data file — keep exports private. API tokens are never stored here.</p>
+ <p class="mut">Server PIN gate (session cookie, HttpOnly) when backend is connected; local PIN offline. API tokens are never stored here.</p>
  <div class="row"><input id="newPin" type="password" inputmode="numeric" placeholder="New PIN (blank = none)"><button class="btn alt" id="setPin">Set PIN</button></div>
  <h3>Backup / restore</h3>
  <div class="row"><button class="btn alt" id="exportBackup2">Download backup (JSON)</button>

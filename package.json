@@ -1,0 +1,2 @@
+{"name":"fidetv-whatsapp-manager","private":true,"type":"module",
+ "scripts":{"test":"node --experimental-sqlite tests/backend.test.mjs"}}

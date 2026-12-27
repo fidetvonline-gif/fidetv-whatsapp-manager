@@ -2,6 +2,16 @@ name = "fidetv-whatsapp-manager"
 pages_build_output_dir = "."
 compatibility_date = "2026-12-01"
 
-# Secrets (set in Cloudflare dashboard / wrangler pages secret put — never commit):
+# D1 backend binding. Create DB first (see README), then replace database_id:
+#   npx wrangler d1 create fidetv-whatsapp-manager
+# Dashboard alternative: Pages project fidetv-whatsapp-manager ->
+# Settings -> Bindings -> Add -> D1 database -> Variable name: DB
+# [[d1_databases]]
+# binding = "DB"
+# database_name = "fidetv-whatsapp-manager"
+# database_id = "REPLACE_WITH_D1_DATABASE_ID"  # uncomment after d1 create; dashboard binding works without this
+
+# Secrets (Cloudflare dashboard / wrangler pages secret put — never commit):
 #   WHATSAPP_VERIFY_TOKEN, WHATSAPP_ACCESS_TOKEN,
 #   WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_APP_SECRET
+#   ADMIN_PIN (optional; otherwise set PIN in app Settings, stored hashed in D1)
