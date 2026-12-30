@@ -28,17 +28,67 @@ if(!db||!db.contacts)db={contacts:[],rules:seedRules,templates:seedTpls,inbox:[]
 db.campaigns=db.campaigns||[];db.workflows=db.workflows||[];db.activity=db.activity||[];
 db.lead=db.lead||{title:"Save the FideTV number",sub:"Tap below, send the message, and save this number so you never miss FideTV updates.",btn:"💬 Chat on WhatsApp",msg:"Hello FideTV, I have saved your number. My name is ",visits:0};
 db.checks=db.checks||{};
-db.contacts.forEach(c=>{c.group=c.group||"";c.tags=c.tags||[]});
-const save=()=>{localStorage.setItem(KEY,JSON.stringify(db));scheduleSync()};
-/* Backend sync: D1 via /api/state when available; localStorage = offline cache/fallback. */
-let _syncTimer=null,_backend=false,_syncing=false;
+const normContact=c=>({phone:c.phone,savedName:c.savedName||"",displayName:c.displayName||"",
+ realName:c.realName||"",status:c.status||"pending",optedIn:!!c.optedIn,group:c.group||"",
+ tags:c.tags||[],addedAt:c.addedAt||0,lastAction:c.lastAction||"",
+ lastInboundAt:c.lastInboundAt||0,updatedAt:c.updatedAt||0});
+db.contacts=db.contacts.map(normContact);
+const canon=c=>JSON.stringify(normContact(c));
+/* Backend sync: contacts upload in chunks to /api/contacts/import (never one
+   giant whole-state PUT); small collections go to /api/state. localStorage is
+   an offline cache only — at ~20k contacts it can exceed the browser quota,
+   so a failed cache write must never break an import or block D1 sync. */
+let _syncTimer=null,_backend=false,_syncPromise=null,_syncAgain=false,_retries=0;
+const _synced=new Map();       // phone -> canon() as last confirmed in D1
+const _dirty=new Map();        // phone -> contact not yet confirmed in D1
+let _tombstones=[];try{_tombstones=JSON.parse(localStorage.getItem(KEY+"-deleted"))||[]}catch(e){}
+const saveTombstones=()=>{try{localStorage.setItem(KEY+"-deleted",JSON.stringify(_tombstones))}catch(e){}};
+function cacheLocal(){try{localStorage.setItem(KEY,JSON.stringify(db));return true}
+ catch(e){const el=document.querySelector("#connBox");
+  if(el&&_backend)el.innerHTML='<span class="dot"></span>Browser cache full — data is kept in D1, reload is safe';
+  return false}}
+function diffDirty(){if(!_backend)return;const seen=new Set();
+ for(const c of db.contacts){seen.add(c.phone);
+  if(_synced.get(c.phone)!==canon(c)){
+   // Stamp fresh local edits so reload-merge prefers them over stale D1 rows
+   if(!_dirty.has(c.phone)||canon(_dirty.get(c.phone))!==canon(c))c.updatedAt=Date.now();
+   _dirty.set(c.phone,c)}
+  else _dirty.delete(c.phone)}
+ for(const phone of _synced.keys())if(!seen.has(phone)&&!_tombstones.includes(phone)){
+  _tombstones.push(phone);saveTombstones()}}
+const save=()=>{cacheLocal();diffDirty();scheduleSync()};
 function scheduleSync(){if(!_backend)return;clearTimeout(_syncTimer);
- _syncTimer=setTimeout(syncToServer,800)}
-async function syncToServer(){if(!_backend||_syncing)return;_syncing=true;
- try{const{pinHash:_d,...cfg}=db.cfg;
-  await fetch("/api/state",{method:"PUT",headers:{"Content-Type":"application/json"},
-   body:JSON.stringify({state:{...db,cfg}})})}catch(e){/* offline: local cache kept */}
- _syncing=false}
+ _syncTimer=setTimeout(()=>{syncToServer()},800)}
+async function postJson(url,method,payload){const r=await fetch(url,{method,
+  headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+ const d=await r.json().catch(()=>({}));
+ if(!r.ok||d.ok===false)throw new Error(d.error||("HTTP "+r.status));return d}
+function syncToServer(){if(!_backend)return Promise.resolve(false);
+ if(_syncPromise){_syncAgain=true;return _syncPromise}
+ _syncPromise=(async()=>{let ok=true;
+  try{
+   while(_dirty.size){const chunk=[..._dirty.values()].slice(0,250);
+    await postJson("/api/contacts/import","POST",{contacts:chunk});
+    for(const c of chunk){_synced.set(c.phone,canon(c));
+     if(_dirty.get(c.phone)===c)_dirty.delete(c.phone)}}
+   while(_tombstones.length){const phone=_tombstones[0];
+    await postJson("/api/contacts/"+encodeURIComponent(phone),"DELETE",{});
+    _tombstones.shift();_synced.delete(phone);saveTombstones()}
+   const{pinHash:_d,...cfg}=db.cfg;
+   await postJson("/api/state","PUT",{state:{...db,contacts:[],cfg}});
+   _retries=0;const el=$("#connBox");
+   if(el)el.innerHTML='<span class="dot ok"></span>Backend connected (Cloudflare D1) · '+db.contacts.length+' contacts saved';
+  }catch(e){ok=false;_retries++;
+   const el=$("#connBox");
+   if(el)el.innerHTML='<span class="dot"></span>Sync failed ('+esc(e.message)+') — kept in this browser, retrying…';
+   clearTimeout(_syncTimer);
+   _syncTimer=setTimeout(()=>{syncToServer()},Math.min(30000,1000*2**_retries))}
+  _syncPromise=null;
+  if(ok&&(_syncAgain||_dirty.size)){_syncAgain=false;return syncToServer()}
+  _syncAgain=false;return ok})();
+ return _syncPromise}
+async function flushSync(){clearTimeout(_syncTimer);
+ if(!_backend)return false;diffDirty();return syncToServer()}
 async function initBackend(){
  try{const a=await(await fetch("/api/auth/status")).json();
   if(!a.ok)return;
@@ -49,14 +99,29 @@ async function initBackend(){
 async function loadServerState(auth){
  const r=await fetch("/api/state");if(!r.ok)return;
  const{state}=await r.json();_backend=true;window._backend=true;
- const serverEmpty=!state.contacts.length&&!state.campaigns.length;
+ const serverContacts=(state.contacts||[]).map(normContact);
+ _synced.clear();for(const c of serverContacts)_synced.set(c.phone,canon(c));
+ const dead=new Set(_tombstones);
+ const merged=new Map(serverContacts.filter(c=>!dead.has(c.phone)).map(c=>[c.phone,c]));
+ // Union merge: local-only contacts (imported before PIN/backend, or whose
+ // sync never landed) are kept and uploaded, never wiped by a reload.
+ // Same phone on both sides: newer updatedAt wins.
+ for(const raw of db.contacts){const c=normContact(raw);if(dead.has(c.phone))continue;
+  const ex=merged.get(c.phone);
+  if(!ex){merged.set(c.phone,c);_dirty.set(c.phone,c)}
+  else if(canon(c)!==canon(ex)&&(c.updatedAt||0)>(ex.updatedAt||0)){
+   merged.set(c.phone,c);_dirty.set(c.phone,c)}}
+ const serverEmpty=!serverContacts.length&&!(state.campaigns||[]).length;
  const localHas=db.contacts.length||db.campaigns.length;
- if(serverEmpty&&localHas){await syncToServer();
-  $("#connBox").innerHTML='<span class="dot ok"></span>Backend connected — local data migrated to D1';return}
  const keepPin=db.cfg.pinHash;
- db={...db,...state,cfg:{...db.cfg,...state.cfg,pinHash:keepPin}};
- localStorage.setItem(KEY,JSON.stringify(db));render();
- $("#connBox").innerHTML='<span class="dot ok"></span>Backend connected (Cloudflare D1)'}
+ db=serverEmpty&&localHas
+  ?{...db,contacts:[...merged.values()]}
+  :{...db,...state,contacts:[...merged.values()],
+    cfg:{...db.cfg,...state.cfg,pinHash:keepPin}};
+ db.contacts=db.contacts.map(normContact);
+ cacheLocal();render();
+ $("#connBox").innerHTML='<span class="dot ok"></span>Backend connected (Cloudflare D1)';
+ if(_dirty.size||_tombstones.length||(serverEmpty&&localHas))scheduleSync()}
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function log(type){db.activity.push({type,at:Date.now()});if(db.activity.length>2000)db.activity=db.activity.slice(-2000)}
 function normPhone(raw){let d=String(raw||"").replace(/[^\d]/g,"");
@@ -69,33 +134,52 @@ const fill=(t,c)=>String(t||"").replaceAll("{name}",(displayName(c)||"friend").s
 const waLink=(phone,text)=>"https://wa.me/"+phone+"?text="+encodeURIComponent(text);
 const groups=()=>[...new Set(db.contacts.map(c=>c.group).filter(Boolean))].sort();
 function addContacts(list,group,tags){
- let added=0,dup=0,bad=0;const seen=new Set(db.contacts.map(c=>c.phone));
+ let added=0,dup=0,bad=0;const byPhone=new Map(db.contacts.map(c=>[c.phone,c]));
  for(const item of list){const phone=normPhone(item.phone);
   if(!validPhone(phone)){bad++;continue}
-  if(seen.has(phone)){dup++;
-   const ex=db.contacts.find(c=>c.phone===phone);
-   if(ex){if(group&&!ex.group)ex.group=group;(tags||[]).forEach(t=>{if(!ex.tags.includes(t))ex.tags.push(t)})}
-   continue}
-  seen.add(phone);
-  db.contacts.push({phone,savedName:(item.name||"").trim(),displayName:"",realName:"",
-   status:"pending",optedIn:false,group:group||"",tags:tags||[],addedAt:Date.now(),lastAction:""});
-  added++}
+  const ex=byPhone.get(phone);
+  if(ex){dup++;let changed=false;
+   if(item.name&&!ex.savedName){ex.savedName=item.name.trim();changed=true}
+   if(group&&!ex.group){ex.group=group;changed=true}
+   for(const t of tags||[])if(!ex.tags.includes(t)){ex.tags.push(t);changed=true}
+   if(changed)ex.updatedAt=Date.now();continue}
+  const c=normContact({phone,savedName:(item.name||"").trim(),status:"pending",
+   group:group||"",tags:[...(tags||[])],addedAt:Date.now(),updatedAt:Date.now()});
+  byPhone.set(phone,c);db.contacts.push(c);added++}
  save();render();return{added,dup,bad}}
 function parsePaste(text){return text.split(/\r?\n/).map(l=>l.trim()).filter(Boolean).map(l=>{
  const m=l.match(/^(.*?)[,;\t]?\s*(\+?[\d\s\-()]{7,})$/);
  return m?{name:m[1].replace(/[,;\t]+$/,"").trim(),phone:m[2]}:{name:"",phone:l}})}
 function parseVcf(text){const out=[];let name="";
- for(const line of text.split(/\r?\n/)){
-  if(/^FN[:;]/i.test(line))name=line.replace(/^FN[^:]*:/i,"").trim();
-  if(/^TEL[:;]/i.test(line)){out.push({name,phone:line.replace(/^TEL[^:]*:/i,"").trim()});name=""}}
+ const lines=text.replace(/\r?\n[ \t]/g,"").split(/\r?\n/); // unfold folded lines
+ for(const line of lines){
+  if(/^BEGIN:VCARD/i.test(line))name="";
+  else if(/^FN[:;]/i.test(line))name=line.replace(/^FN[^:]*:/i,"").trim();
+  else if(/^TEL[:;]/i.test(line))out.push({name,
+   phone:line.replace(/^TEL[^:]*:/i,"").replace(/^tel:/i,"").trim()})}
  return out}
-function parseCsv(text){const lines=text.split(/\r?\n/).filter(l=>l.trim());if(!lines.length)return[];
- const head=lines[0].toLowerCase(),hasHead=/name|phone|number|tel/.test(head);
- const cols=head.split(",").map(h=>h.trim());
- const ni=cols.findIndex(h=>/name/.test(h)),pi=cols.findIndex(h=>/phone|number|tel|mobile/.test(h));
- return lines.slice(hasHead?1:0).map(l=>{const p=l.split(",").map(x=>x.replace(/^"|"$/g,"").trim());
-  if(hasHead&&pi>=0)return{name:ni>=0?p[ni]:"",phone:p[pi]};
-  const phone=p.find(x=>/[\d]{7,}/.test(x))||"";return{name:p.find(x=>x!==phone)||"",phone}})}
+function parseCsvRows(text){const rows=[];let row=[],cell="",quoted=false;
+ for(let i=0;i<text.length;i++){const ch=text[i];
+  if(quoted){if(ch==='"'){if(text[i+1]==='"'){cell+='"';i++}else quoted=false}else cell+=ch}
+  else if(ch==='"')quoted=true;
+  else if(ch===","){row.push(cell);cell=""}
+  else if(ch==="\n"||ch==="\r"){if(ch==="\r"&&text[i+1]==="\n")i++;
+   row.push(cell);cell="";if(row.some(x=>x.trim()))rows.push(row);row=[]}
+  else cell+=ch}
+ row.push(cell);if(row.some(x=>x.trim()))rows.push(row);return rows}
+function parseCsv(text){const rows=parseCsvRows(text);if(!rows.length)return[];
+ const head=rows[0].map(h=>h.trim().toLowerCase());
+ const hasHead=head.some(h=>/name|phone|number|tel/.test(h));
+ const ni=head.findIndex(h=>/name/.test(h)),
+       pi=head.findIndex(h=>/phone|number|tel|mobile/.test(h));
+ const out=[];
+ for(const p0 of rows.slice(hasHead?1:0)){const p=p0.map(x=>x.trim());
+  let name="",phones=[];
+  if(hasHead&&pi>=0){name=ni>=0?p[ni]:"";phones=String(p[pi]||"").split(/:::|;/)}
+  else{const phone=p.find(x=>/\d{7,}/.test(x))||"";
+   name=p.find(x=>x!==phone)||"";phones=[phone]}
+  for(const phone of phones)if(phone.trim())out.push({name,phone:phone.trim()})}
+ return out}
 function download(name,content,type){const a=document.createElement("a");
  a.href=URL.createObjectURL(new Blob([content],{type}));a.download=name;a.click();
  setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
@@ -291,13 +375,25 @@ async function checkHealth(){try{const r=await fetch("/api/health");const h=awai
 /* ---------- actions ---------- */
 const importMeta=()=>({group:$("#importGroup").value.trim(),
  tags:$("#importTags").value.split(",").map(t=>t.trim()).filter(Boolean)});
-$("#importPaste").onclick=()=>{const m=importMeta();
- const r=addContacts(parsePaste($("#pasteBox").value),m.group,m.tags);
- $("#importMsg").textContent=`Added ${r.added}, duplicates skipped ${r.dup}, invalid ${r.bad}.`;$("#pasteBox").value=""};
-$("#fileInput").onchange=e=>{const f=e.target.files[0];if(!f)return;const m=importMeta();
- f.text().then(t=>{const list=/\.vcf$/i.test(f.name)||/^BEGIN:VCARD/m.test(t)?parseVcf(t):parseCsv(t);
-  const r=addContacts(list,m.group,m.tags);
-  $("#importMsg").textContent=`${f.name}: added ${r.added}, duplicates skipped ${r.dup}, invalid ${r.bad}.`})};
+async function doImport(list,m,label){
+ const r=addContacts(list,m.group,m.tags);
+ const base=`${label}added ${r.added}, duplicates skipped ${r.dup}, invalid ${r.bad}.`;
+ if(!_backend){$("#importMsg").textContent=base+
+  " Saved in this browser — uploads to D1 once the backend/PIN is connected.";return r}
+ $("#importMsg").textContent=base+" Saving to D1…";
+ const ok=await flushSync();
+ $("#importMsg").textContent=base+(ok&&!_dirty.size
+  ?" Saved to D1 ✓ ("+db.contacts.length+" contacts total)."
+  :" D1 save not confirmed yet — kept here and retrying automatically; do not clear browser data.");
+ return r}
+$("#importPaste").onclick=async()=>{const m=importMeta();
+ await doImport(parsePaste($("#pasteBox").value),m,"");$("#pasteBox").value=""};
+$("#fileInput").onchange=async e=>{const files=[...e.target.files];
+ e.target.value=""; // allow re-selecting the same file
+ const m=importMeta();
+ for(const f of files){const t=await f.text();
+  const list=/\.vcf$/i.test(f.name)||/^BEGIN:VCARD/m.test(t)?parseVcf(t):parseCsv(t);
+  await doImport(list,m,f.name+": ")}};
 $("#search").oninput=renderContacts;$("#filterStatus").onchange=renderContacts;$("#filterGroup").onchange=renderContacts;
 document.addEventListener("change",e=>{const c=e.target.closest("[data-check]");
  if(c){db.checks[c.dataset.check]=c.checked;save();renderOnboard()}});
@@ -320,7 +416,10 @@ document.addEventListener("click",e=>{
    if(v!==null){const parts=v.split(",").map(x=>x.trim()).filter(Boolean);c.group=parts[0]||"";c.tags=parts.slice(1);save();render()}}
   if(b.dataset.act==="opt"){c.status=c.status==="opted-out"?"pending":"opted-out";
    if(c.status==="opted-out")c.optedIn=false;save();render()}
-  if(b.dataset.act==="del"&&confirm("Delete +"+c.phone+"?")){db.contacts=db.contacts.filter(x=>x.phone!==c.phone);save();render()}
+  if(b.dataset.act==="del"&&confirm("Delete +"+c.phone+"?")){
+   db.contacts=db.contacts.filter(x=>x.phone!==c.phone);
+   if(!_tombstones.includes(c.phone)){_tombstones.push(c.phone);saveTombstones()}
+   save();render()}
   return}
  const del=(sel,arr)=>{const d=e.target.closest(sel);if(d){arr.splice(+d.dataset[Object.keys(d.dataset)[0]],1);save();render();return true}};
  if(del("[data-delrule]",db.rules)||del("[data-deltpl]",db.templates)||
@@ -338,15 +437,20 @@ $("#exportCsv").onclick=doExportCsv;
 $("#exportVcf").onclick=()=>download("fidetv-real-names.vcf",
  db.contacts.map(c=>"BEGIN:VCARD\nVERSION:3.0\nFN:"+(c.realName?("FideTV - "+c.realName):displayName(c))+
  "\nTEL;TYPE=CELL:+"+c.phone+"\nEND:VCARD").join("\n"),"text/vcard");
-const clearAll=()=>{if(confirm("Delete ALL local manager data in this browser? Export a backup first if unsure.")){
- localStorage.removeItem(KEY);location.reload()}};
+const clearAll=async()=>{const where=_backend?"ALL manager data, including the D1 backend":"ALL local manager data in this browser";
+ if(!confirm("Delete "+where+"? Export a backup first if unsure."))return;
+ if(_backend){try{await postJson("/api/state/clear","POST",{})}
+  catch(e){alert("Backend clear failed: "+e.message);return}}
+ localStorage.removeItem(KEY);localStorage.removeItem(KEY+"-deleted");location.reload()};
 $("#clearAll").onclick=clearAll;$("#clearAll2").onclick=clearAll;
 const backup=()=>download("fidetv-whatsapp-manager-backup.json",JSON.stringify(db,null,1),"application/json");
 $("#exportBackup").onclick=backup;$("#exportBackup2").onclick=backup;
 $("#restoreFile").onchange=e=>{const f=e.target.files[0];if(!f)return;
  f.text().then(t=>{try{const data=JSON.parse(t);if(!data.contacts)throw 0;
   if(confirm("Restore backup with "+data.contacts.length+" contacts? This replaces current local data.")){
-   localStorage.setItem(KEY,JSON.stringify(data));location.reload()}}
+   try{localStorage.setItem(KEY,JSON.stringify(data))}catch(e){
+    $("#restoreMsg").textContent="Backup too large for browser storage — import its contacts via CSV/VCF instead.";return}
+   location.reload()}}
   catch(_){$("#restoreMsg").textContent="That file is not a valid manager backup."}})};
 $("#saveQueueCfg").onclick=()=>{db.cfg.greetTpl=$("#greetTpl").value;
  db.cfg.dailyLimit=Math.max(1,Math.min(500,Number($("#dailyLimit").value)||50));save();render()};

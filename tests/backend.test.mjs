@@ -60,6 +60,34 @@ r=await call("state","GET",null,cookie);
 const chidi=r.data.state.contacts.find(c=>c.phone==="2348071112222");
 assert.equal(chidi.realName,"Chidi Eze");assert.equal(chidi.displayName,"Chidi");
 assert.ok(r.data.state.inbox.some(m=>m.message.includes("Chidi Eze")));
+// large import persistence: batched, deduped, status never reset by re-import
+const big=Array.from({length:3000},(_,i)=>({name:"Person "+i,
+ phone:"23480"+String(10000000+i)}));
+r=await call("contacts/import","POST",{contacts:big,group:"Bulk",tags:["imported"]},cookie);
+assert.deepEqual([r.data.added,r.data.dup,r.data.bad],[3000,0,0]);
+assert.ok(r.data.total>=3003);
+r=await call("contacts/import","POST",{contacts:big},cookie);
+assert.deepEqual([r.data.added,r.data.dup],[0,3000]); // re-import adds nothing
+r=await call("contacts/2348010000000","PUT",{realName:"Kept Name",status:"confirmed"},cookie);
+r=await call("contacts/import","POST",{contacts:[{name:"Other",phone:"08010000000"}]},cookie);
+assert.equal(r.data.dup,1);
+r=await call("state","GET",null,cookie);
+assert.ok(r.data.state.contacts.length>=3003);
+const kept=r.data.state.contacts.find(c=>c.phone==="2348010000000");
+assert.equal(kept.realName,"Kept Name");assert.equal(kept.status,"confirmed");
+assert.ok(kept.updatedAt>0);
+// whole-state sync with many full contacts: light response, fields applied
+r=await call("state","PUT",{state:{contacts:big.map(c=>({phone:c.phone,
+ savedName:c.name,status:"greeted",group:"Bulk",tags:["imported"]}))}},cookie);
+assert.equal(r.status,200);assert.equal(r.data.savedContacts,3000);
+assert.equal(r.data.state,undefined);
+// clear wipes backend (PIN kept), then small re-import for health check
+r=await call("state/clear","POST",{},cookie);assert.equal(r.data.cleared,true);
+r=await call("state","GET",null,cookie);assert.equal(r.data.state.contacts.length,0);
+r=await call("contacts/import","POST",{contacts:[
+ {name:"A",phone:"08031234567"},{name:"B",phone:"08059876543"},
+ {name:"C",phone:"08071112222"}]},cookie);
+assert.equal(r.data.added,3);
 // health
 const health=await import("../functions/api/health.js");
 const h=await(await health.onRequestGet({env})).json();

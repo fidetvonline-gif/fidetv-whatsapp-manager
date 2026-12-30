@@ -3,7 +3,7 @@
 // /api/campaigns /api/rules /api/templates /api/workflows /api/messages /api/inbox
 // /api/queue[/action] /api/settings /api/send /api/send-template
 import{json,now,normPhone,validPhone,sha256,ensureSchema,getSetting,setSetting,pinHash,authed,
- makeSession,contactOut,upsertContact,logActivity,sendText,sendWhatsApp,storeMessage}from"../_lib/core.js";
+ makeSession,contactOut,contactStmt,upsertContact,importContacts,logActivity,sendText,sendWhatsApp,storeMessage}from"../_lib/core.js";
 
 const SEED_RULES=[
  {keys:"hello,hi,hey,good morning,good afternoon,good evening",reply:"Hello {name}! Welcome to FideTV. How can we help you today?"},
@@ -24,7 +24,8 @@ async function getState(db){
  const q=async s=>(await db.prepare(s).all()).results||[];
  const contacts=(await q("SELECT * FROM contacts ORDER BY added_at")).map(contactOut);
  const messages=await q("SELECT * FROM messages ORDER BY created_at DESC LIMIT 200");
- const nameOf=p=>{const c=contacts.find(x=>x.phone===p);return c?(c.realName||c.displayName||c.savedName||("+"+p)):("+"+p)};
+ const byPhone=new Map(contacts.map(c=>[c.phone,c]));
+ const nameOf=p=>{const c=byPhone.get(p);return c?(c.realName||c.displayName||c.savedName||("+"+p)):("+"+p)};
  return{contacts,
   rules:await q("SELECT keys,reply FROM rules ORDER BY id"),
   templates:await q("SELECT name,text FROM templates ORDER BY id"),
@@ -37,7 +38,11 @@ async function getState(db){
   lead:{...DEFAULT_LEAD,...(await getSetting(db,"lead",{}))},
   checks:await getSetting(db,"checks",{})}}
 async function putState(db,s){
- if(Array.isArray(s.contacts))for(const c of s.contacts)await upsertContact(db,c);
+ let savedContacts=0;
+ if(Array.isArray(s.contacts)&&s.contacts.length){
+  const stmts=s.contacts.map(c=>contactStmt(db,c)).filter(Boolean);
+  for(let i=0;i<stmts.length;i+=100)await db.batch(stmts.slice(i,i+100));
+  savedContacts=stmts.length}
  if(Array.isArray(s.rules)){await db.prepare("DELETE FROM rules").run();
   for(const r of s.rules)await db.prepare("INSERT INTO rules(keys,reply) VALUES(?,?)").bind(r.keys||"",r.reply||"").run()}
  if(Array.isArray(s.templates)){await db.prepare("DELETE FROM templates").run();
@@ -51,7 +56,9 @@ async function putState(db,s){
  if(s.cfg){const{pinHash:_drop,...cfg}=s.cfg;await setSetting(db,"cfg",cfg)}
  if(s.lead)await setSetting(db,"lead",s.lead);
  if(s.checks)await setSetting(db,"checks",s.checks);
- return getState(db)}
+ // Light return: echoing full state back made every sync a multi-MB response
+ // once contacts reached five figures.
+ return{savedContacts}}
 
 export async function onRequest({request,env,params}){
  const db=env.DB;
@@ -84,7 +91,12 @@ export async function onRequest({request,env,params}){
  // --- state / sync / settings ---
  if(path==="state"&&method==="GET")return json({ok:true,dbConnected:true,state:await getState(db)});
  if((path==="state"||path==="sync")&&(method==="PUT"||method==="POST"))
-  return json({ok:true,state:await putState(db,body.state||body)});
+  return json({ok:true,...await putState(db,body.state||body)});
+ if(path==="state/clear"&&method==="POST"){
+  await db.batch(["contacts","messages","campaigns","rules","templates","workflows","activity"]
+   .map(t=>db.prepare("DELETE FROM "+t)));
+  for(const k of["cfg","lead","checks"])await setSetting(db,k,k==="checks"?{}:{});
+  await seed(db);return json({ok:true,cleared:true})}
  if(path==="settings"&&method==="GET"){const s=await getState(db);return json({ok:true,cfg:s.cfg,lead:s.lead,checks:s.checks})}
  if(path==="settings"&&(method==="PUT"||method==="POST")){
   if(body.cfg)await setSetting(db,"cfg",{...DEFAULT_CFG,...body.cfg});
@@ -99,18 +111,11 @@ export async function onRequest({request,env,params}){
   if(q)rows=rows.filter(c=>(c.realName+c.displayName+c.savedName+c.phone+c.tags.join(" ")).toLowerCase().includes(q));
   return json({ok:true,contacts:rows,total:rows.length})}
  if(path==="contacts/import"&&method==="POST"){
-  let added=0,dup=0,bad=0;
-  for(const item of body.contacts||[]){const phone=normPhone(item.phone);
-   if(!validPhone(phone)){bad++;continue}
-   const ex=await db.prepare("SELECT * FROM contacts WHERE phone=?").bind(phone).first();
-   if(ex){dup++;const c=contactOut(ex);
-    if(body.group&&!c.group)c.group=body.group;
-    for(const t of body.tags||[])if(!c.tags.includes(t))c.tags.push(t);
-    if(item.name&&!c.savedName)c.savedName=item.name;
-    await upsertContact(db,c)}
-   else{added++;await upsertContact(db,{phone,savedName:item.name||"",status:"pending",
-    group:body.group||"",tags:body.tags||[],addedAt:now()})}}
-  await logActivity(db,"import");return json({ok:true,added,dup,bad})}
+  const r=await importContacts(db,body.contacts||[],
+   {group:body.group||"",tags:body.tags||[]});
+  await logActivity(db,"import");
+  const total=(await db.prepare("SELECT COUNT(*) n FROM contacts").first())?.n??null;
+  return json({ok:true,...r,total})}
  if(path==="contacts"&&method==="POST"){
   const phone=await upsertContact(db,body.contact||body);
   return phone?json({ok:true,phone}):json({ok:false,error:"Invalid phone"},400)}
@@ -126,9 +131,16 @@ export async function onRequest({request,env,params}){
   return json({ok:true,[path]:[...new Set(vals)].sort()})}
  // --- collections CRUD (campaigns/rules/templates/workflows) ---
  const coll={campaigns:"campaigns",rules:"rules",templates:"templates",workflows:"workflows"}[path];
- if(coll&&method==="GET"){const s=await getState(db);return json({ok:true,[coll]:s[coll]})}
- if(coll&&(method==="PUT"||method==="POST")){const s=await putState(db,{[coll]:body[coll]||body.items||[]});
-  return json({ok:true,[coll]:s[coll]})}
+ if(coll&&(method==="GET"||method==="PUT"||method==="POST")){
+  if(method!=="GET")await putState(db,{[coll]:body[coll]||body.items||[]});
+  const q=async sql=>(await db.prepare(sql).all()).results||[];
+  const out=coll==="rules"?await q("SELECT keys,reply FROM rules ORDER BY id")
+   :coll==="templates"?await q("SELECT name,text FROM templates ORDER BY id")
+   :coll==="workflows"?(await q("SELECT * FROM workflows ORDER BY id"))
+     .map(w=>({name:w.name,trigger:w.trigger_text,cond:w.cond,action:w.action,value:w.value}))
+   :(await q("SELECT * FROM campaigns ORDER BY created_at DESC"))
+     .map(c=>({id:c.id,name:c.name,message:c.message,audience:c.audience,group:c.group_name,when:c.when_at,sent:JSON.parse(c.sent||"[]"),createdAt:c.created_at}));
+  return json({ok:true,[coll]:out})}
  // --- messages / inbox manual match ---
  if(path==="messages"&&method==="GET"){const s=await getState(db);return json({ok:true,messages:s.messages,inbox:s.inbox})}
  if(path==="inbox"&&method==="POST"){

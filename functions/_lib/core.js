@@ -41,10 +41,11 @@ export async function makeSession(db){const t=randToken();
  return `fidetv_wa_session=${t}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${30*86400}`}
 export const contactOut=r=>({phone:r.phone,savedName:r.saved_name||"",displayName:r.display_name||"",
  realName:r.real_name||"",status:r.status||"pending",optedIn:!!r.opted_in,group:r.group_name||"",
- tags:JSON.parse(r.tags||"[]"),addedAt:r.added_at||0,lastAction:r.last_action||"",lastInboundAt:r.last_inbound_at||0});
-export async function upsertContact(db,c){
+ tags:JSON.parse(r.tags||"[]"),addedAt:r.added_at||0,lastAction:r.last_action||"",
+ lastInboundAt:r.last_inbound_at||0,updatedAt:r.updated_at||0});
+export function contactStmt(db,c){
  const phone=normPhone(c.phone);if(!validPhone(phone))return null;
- await db.prepare(`INSERT INTO contacts(phone,saved_name,display_name,real_name,status,opted_in,group_name,tags,added_at,last_action,last_inbound_at,updated_at)
+ return db.prepare(`INSERT INTO contacts(phone,saved_name,display_name,real_name,status,opted_in,group_name,tags,added_at,last_action,last_inbound_at,updated_at)
   VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(phone) DO UPDATE SET
   saved_name=CASE WHEN excluded.saved_name<>'' THEN excluded.saved_name ELSE contacts.saved_name END,
   display_name=CASE WHEN excluded.display_name<>'' THEN excluded.display_name ELSE contacts.display_name END,
@@ -52,9 +53,43 @@ export async function upsertContact(db,c){
   status=excluded.status,opted_in=excluded.opted_in,group_name=excluded.group_name,
   tags=excluded.tags,last_action=excluded.last_action,
   last_inbound_at=MAX(contacts.last_inbound_at,excluded.last_inbound_at),updated_at=excluded.updated_at`)
- .bind(phone,c.savedName||"",c.displayName||"",c.realName||"",c.status||"pending",c.optedIn?1:0,
-  c.group||"",JSON.stringify(c.tags||[]),c.addedAt||now(),c.lastAction||"",c.lastInboundAt||0,now()).run();
- return phone}
+ .bind(phone,c.savedName||c.name||"",c.displayName||"",c.realName||"",c.status||"pending",c.optedIn?1:0,
+  c.group||"",JSON.stringify(c.tags||[]),c.addedAt||now(),c.lastAction||"",c.lastInboundAt||0,c.updatedAt||now())}
+export async function upsertContact(db,c){
+ const stmt=contactStmt(db,c);if(!stmt)return null;
+ await stmt.run();return normPhone(c.phone)}
+// Bulk import that survives large files: dedupe in-payload, fetch existing
+// rows in <=90-phone IN() chunks (D1 caps bound params at 100/query), then
+// write with db.batch() in <=100-statement chunks instead of 2 queries/contact.
+// Plain items {name,phone} never reset an existing contact's status/names;
+// full contact objects (offline-sync upload) update their fields.
+export async function importContacts(db,list,{group="",tags=[]}={}){
+ let added=0,dup=0,bad=0;const byPhone=new Map();
+ for(const item of list||[]){const phone=normPhone(item?.phone);
+  if(!validPhone(phone)){bad++;continue}
+  if(byPhone.has(phone)){dup++;continue}
+  byPhone.set(phone,{...item,phone})}
+ const phones=[...byPhone.keys()],existing=new Map();
+ for(let i=0;i<phones.length;i+=90){const chunk=phones.slice(i,i+90);
+  const rows=(await db.prepare(
+   `SELECT * FROM contacts WHERE phone IN (${chunk.map(()=>"?").join(",")})`)
+   .bind(...chunk).all()).results||[];
+  for(const r of rows)existing.set(r.phone,contactOut(r))}
+ const stmts=[];
+ for(const[phone,item]of byPhone){const ex=existing.get(phone);let c;
+  if(ex){dup++;const full=item.status!==undefined||item.realName!==undefined;
+   c=full?{...ex,...item,phone,tags:item.tags||ex.tags}
+    :{...ex,savedName:ex.savedName||item.name||item.savedName||"",
+      group:ex.group||group,tags:[...new Set([...ex.tags,...tags])]}}
+  else{added++;c={phone,savedName:item.savedName||item.name||"",
+   displayName:item.displayName||"",realName:item.realName||"",
+   status:item.status||"pending",optedIn:!!item.optedIn,
+   group:item.group||group,tags:item.tags||tags,addedAt:item.addedAt||now(),
+   lastAction:item.lastAction||"",lastInboundAt:item.lastInboundAt||0,
+   updatedAt:item.updatedAt||now()}}
+  const stmt=contactStmt(db,c);if(stmt)stmts.push(stmt)}
+ for(let i=0;i<stmts.length;i+=100)await db.batch(stmts.slice(i,i+100));
+ return{added,dup,bad}}
 export async function logActivity(db,type){await db.prepare("INSERT INTO activity(type,at) VALUES(?,?)").bind(type,now()).run()}
 export async function sendWhatsApp(env,payload){
  if(!env.WHATSAPP_ACCESS_TOKEN||!env.WHATSAPP_PHONE_NUMBER_ID)
