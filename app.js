@@ -33,7 +33,11 @@ const normContact=c=>({phone:c.phone,savedName:c.savedName||"",displayName:c.dis
  tags:c.tags||[],addedAt:c.addedAt||0,lastAction:c.lastAction||"",
  lastInboundAt:c.lastInboundAt||0,updatedAt:c.updatedAt||0});
 db.contacts=db.contacts.map(normContact);
-const canon=c=>JSON.stringify(normContact(c));
+// Cheap change fingerprint (diffDirty runs it over every contact on each
+// save; JSON.stringify(normContact(c)) allocated an object per contact).
+const canon=c=>[c.phone,c.savedName,c.displayName,c.realName,c.status,
+ c.optedIn?1:0,c.group,(c.tags||[]).join(","),c.addedAt,c.lastAction,
+ c.lastInboundAt,c.updatedAt].join("");
 /* Backend sync: contacts upload in chunks to /api/contacts/import (never one
    giant whole-state PUT); small collections go to /api/state. localStorage is
    an offline cache only — at ~20k contacts it can exceed the browser quota,
@@ -43,15 +47,24 @@ const _synced=new Map();       // phone -> canon() as last confirmed in D1
 const _dirty=new Map();        // phone -> contact not yet confirmed in D1
 let _tombstones=[];try{_tombstones=JSON.parse(localStorage.getItem(KEY+"-deleted"))||[]}catch(e){}
 const saveTombstones=()=>{try{localStorage.setItem(KEY+"-deleted",JSON.stringify(_tombstones))}catch(e){}};
-function cacheLocal(){try{localStorage.setItem(KEY,JSON.stringify(db));return true}
- catch(e){const el=document.querySelector("#connBox");
-  if(el&&_backend)el.innerHTML='<span class="dot"></span>Browser cache full — data is kept in D1, reload is safe';
-  return false}}
+let _cacheTimer=null;
+function cacheLocal(){
+ // At five-figure contacts the JSON is multi-MB: stringifying it on every
+ // save (and usually blowing the localStorage quota anyway) just stalls the
+ // UI. When D1 is connected it is the source of truth, so skip the cache;
+ // a stale smaller cache still union-merges safely on reload.
+ if(_backend&&db.contacts.length>8000)return false;
+ clearTimeout(_cacheTimer);
+ _cacheTimer=setTimeout(()=>{try{localStorage.setItem(KEY,JSON.stringify(db))}
+  catch(e){const el=document.querySelector("#connBox");
+   if(el&&_backend)el.innerHTML='<span class="dot"></span>Browser cache full — data is kept in D1, reload is safe'}},400);
+ return true}
 function diffDirty(){if(!_backend)return;const seen=new Set();
  for(const c of db.contacts){seen.add(c.phone);
   if(_synced.get(c.phone)!==canon(c)){
    // Stamp fresh local edits so reload-merge prefers them over stale D1 rows
-   if(!_dirty.has(c.phone)||canon(_dirty.get(c.phone))!==canon(c))c.updatedAt=Date.now();
+   const prev=_dirty.get(c.phone);
+   if(prev!==c)c.updatedAt=Date.now(); // same object already stamped/queued
    _dirty.set(c.phone,c)}
   else _dirty.delete(c.phone)}
  for(const phone of _synced.keys())if(!seen.has(phone)&&!_tombstones.includes(phone)){
@@ -63,14 +76,29 @@ async function postJson(url,method,payload){const r=await fetch(url,{method,
   headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
  const d=await r.json().catch(()=>({}));
  if(!r.ok||d.ok===false)throw new Error(d.error||("HTTP "+r.status));return d}
+let _progressCb=null;
 function syncToServer(){if(!_backend)return Promise.resolve(false);
  if(_syncPromise){_syncAgain=true;return _syncPromise}
  _syncPromise=(async()=>{let ok=true;
   try{
-   while(_dirty.size){const chunk=[..._dirty.values()].slice(0,250);
-    await postJson("/api/contacts/import","POST",{contacts:chunk});
-    for(const c of chunk){_synced.set(c.phone,canon(c));
-     if(_dirty.get(c.phone)===c)_dirty.delete(c.phone)}}
+   // 1,000-contact chunks, 4 in flight. Sequential 250-chunks meant 64+
+   // round-trips for a 16k import — minutes of apparent stall.
+   const total=_dirty.size;let sent=0;
+   const report=()=>{const el=$("#connBox");
+    if(el&&total>1000)el.innerHTML='<span class="dot"></span>Saving to D1… '+
+     sent.toLocaleString()+" / "+Math.max(total,sent).toLocaleString()+" contacts";
+    if(_progressCb)_progressCb(sent,total)};
+   report();
+   while(_dirty.size){
+    const chunks=[];const pending=[..._dirty.values()];
+    for(let i=0;i<pending.length&&chunks.length<4;i+=1000)
+     chunks.push(pending.slice(i,i+1000));
+    await Promise.all(chunks.map(async(chunk,ci)=>{
+     await postJson("/api/contacts/import","POST",{contacts:chunk,
+      log:pending.length<=4000&&ci===chunks.length-1}); // one activity row
+     for(const c of chunk){_synced.set(c.phone,canon(c));
+      if(_dirty.get(c.phone)===c)_dirty.delete(c.phone)}
+     sent+=chunk.length;report()}))}
    while(_tombstones.length){const phone=_tombstones[0];
     await postJson("/api/contacts/"+encodeURIComponent(phone),"DELETE",{});
     _tombstones.shift();_synced.delete(phone);saveTombstones()}
@@ -87,8 +115,10 @@ function syncToServer(){if(!_backend)return Promise.resolve(false);
   if(ok&&(_syncAgain||_dirty.size)){_syncAgain=false;return syncToServer()}
   _syncAgain=false;return ok})();
  return _syncPromise}
-async function flushSync(){clearTimeout(_syncTimer);
- if(!_backend)return false;diffDirty();return syncToServer()}
+async function flushSync(onProgress){clearTimeout(_syncTimer);
+ if(!_backend)return false;diffDirty();
+ if(onProgress)_progressCb=onProgress;
+ try{return await syncToServer()}finally{if(_progressCb===onProgress)_progressCb=null}}
 async function initBackend(){
  try{const a=await(await fetch("/api/auth/status")).json();
   if(!a.ok)return;
@@ -133,7 +163,7 @@ const displayName=c=>c.realName||c.displayName||c.savedName||c.phone;
 const fill=(t,c)=>String(t||"").replaceAll("{name}",(displayName(c)||"friend").split(" ")[0]);
 const waLink=(phone,text)=>"https://wa.me/"+phone+"?text="+encodeURIComponent(text);
 const groups=()=>[...new Set(db.contacts.map(c=>c.group).filter(Boolean))].sort();
-function addContacts(list,group,tags){
+function addContacts(list,group,tags,{defer=false}={}){
  let added=0,dup=0,bad=0;const byPhone=new Map(db.contacts.map(c=>[c.phone,c]));
  for(const item of list){const phone=normPhone(item.phone);
   if(!validPhone(phone)){bad++;continue}
@@ -146,7 +176,7 @@ function addContacts(list,group,tags){
   const c=normContact({phone,savedName:(item.name||"").trim(),status:"pending",
    group:group||"",tags:[...(tags||[])],addedAt:Date.now(),updatedAt:Date.now()});
   byPhone.set(phone,c);db.contacts.push(c);added++}
- save();render();return{added,dup,bad}}
+ if(!defer){save();render()}return{added,dup,bad}}
 function parsePaste(text){return text.split(/\r?\n/).map(l=>l.trim()).filter(Boolean).map(l=>{
  const m=l.match(/^(.*?)[,;\t]?\s*(\+?[\d\s\-()]{7,})$/);
  return m?{name:m[1].replace(/[,;\t]+$/,"").trim(),phone:m[2]}:{name:"",phone:l}})}
@@ -190,7 +220,8 @@ const tabs=[["dashboard","📊","Dashboard"],["connect","🔌","Connect"],["cont
  ["analytics","📈","Analytics"],["integrations","🔗","Integrations"],["api","⚙️","API Gateway"],["settings","🛠️","Settings"]];
 $("#tabs").innerHTML=tabs.map(([id,icon,label],i)=>
  `<button data-tab="${id}" class="${i===0?"on":""}" title="${label}">${icon} <span>${label}</span></button>`).join("");
-function showTab(id){document.querySelectorAll("#tabs button").forEach(x=>x.classList.toggle("on",x.dataset.tab===id));
+let _activeTab="dashboard";
+function showTab(id){_activeTab=id;document.querySelectorAll("#tabs button").forEach(x=>x.classList.toggle("on",x.dataset.tab===id));
  document.querySelectorAll("main section").forEach(s=>s.classList.toggle("on",s.id==="tab-"+id));
  $("#pageTitle").textContent=(tabs.find(t=>t[0]===id)||[])[2]||id;render()}
 $("#tabs").addEventListener("click",e=>{const b=e.target.closest("button[data-tab]");if(b)showTab(b.dataset.tab)});
@@ -198,20 +229,43 @@ document.querySelector("#tab-dashboard").classList.add("on");
 /* ---------- shared stats ---------- */
 const nStatus=s=>db.contacts.filter(c=>c.status===s).length;
 const optedIn=()=>db.contacts.filter(c=>c.optedIn&&c.status!=="opted-out");
-function stats(){const c=db.contacts;return[
- ["Total contacts",c.length],["Pending greeting",nStatus("pending")],["Greeted",nStatus("greeted")],
- ["Replied",nStatus("replied")],["Confirmed real names",c.filter(x=>x.realName).length],
- ["Opted in",optedIn().length],["Opted out",nStatus("opted-out")],
+// One pass over contacts (was ~8 full filters per render at 19k+ contacts).
+function contactCounts(){const n={total:db.contacts.length,pending:0,greeted:0,
+ replied:0,realNames:0,optedIn:0,optedOut:0};
+ for(const c of db.contacts){
+  if(c.status==="pending")n.pending++;else if(c.status==="greeted")n.greeted++;
+  else if(c.status==="replied")n.replied++;else if(c.status==="opted-out")n.optedOut++;
+  if(c.realName)n.realNames++;
+  if(c.optedIn&&c.status!=="opted-out")n.optedIn++}
+ return n}
+function stats(n=contactCounts()){return[
+ ["Total contacts",n.total],["Pending greeting",n.pending],["Greeted",n.greeted],
+ ["Replied",n.replied],["Confirmed real names",n.realNames],
+ ["Opted in",n.optedIn],["Opted out",n.optedOut],
  ["Campaigns",db.campaigns.length],["Auto-reply rules",db.rules.length],["Inbox messages",db.inbox.length]]}
 function greetedToday(){return db.cfg.greetedOn===today()?db.cfg.greetedCount:0}
 /* ---------- render ---------- */
 function render(){
- $("#stats").innerHTML=stats().map(([l,v])=>`<div class="card stat"><b>${v}</b><span>${l}</span></div>`).join("");
- $("#hdrStats").textContent=db.contacts.length+" contacts · "+db.contacts.filter(c=>c.realName).length+
-  " real names · "+optedIn().length+" opted in · greeted today "+greetedToday()+"/"+db.cfg.dailyLimit;
- renderChart();renderOnboard();renderRecent();renderConnect();renderContacts();renderQueue();
- renderInbox();renderCampaigns();renderRules();renderWorkflows();renderLead();renderAnalytics();
- renderIntegrations();renderCfg()}
+ const n=contactCounts();
+ $("#hdrStats").textContent=n.total+" contacts · "+n.realNames+
+  " real names · "+n.optedIn+" opted in · greeted today "+greetedToday()+"/"+db.cfg.dailyLimit;
+ // Only the visible tab: rendering all 13 sections (each filtering 19k+
+ // contacts) on every save/import made the page appear frozen.
+ const t=_activeTab;
+ if(t==="dashboard"){$("#stats").innerHTML=stats(n).map(([l,v])=>
+   `<div class="card stat"><b>${v}</b><span>${l}</span></div>`).join("");
+  renderChart();renderOnboard();renderRecent()}
+ else if(t==="connect")renderConnect();
+ else if(t==="contacts")renderContacts();
+ else if(t==="queue")renderQueue();
+ else if(t==="inbox")renderInbox();
+ else if(t==="campaigns")renderCampaigns();
+ else if(t==="automations")renderRules();
+ else if(t==="workflow")renderWorkflows();
+ else if(t==="leadpages")renderLead();
+ else if(t==="analytics")renderAnalytics();
+ else if(t==="integrations")renderIntegrations();
+ else if(t==="api"||t==="settings")renderCfg()}
 function renderChart(){const days=[...Array(7)].map((_,i)=>{const d=new Date(Date.now()-(6-i)*864e5);
   return{key:d.toISOString().slice(0,10),label:d.toLocaleDateString(undefined,{weekday:"short"})}});
  const counts=days.map(d=>db.activity.filter(a=>new Date(a.at).toISOString().slice(0,10)===d.key).length);
@@ -243,10 +297,13 @@ const connectSteps=[
  "Dedicated business number added when ready (never test on your main line first)"];
 function renderConnect(){$("#connectSteps").innerHTML=connectSteps.map((s,i)=>
  `<div class="step"><input type="checkbox" data-check="conn${i}" ${db.checks["conn"+i]?"checked":""}><span>${s}</span></div>`).join("")}
+let _groupsSig="";
 function renderContacts(){
  const q=($("#search").value||"").toLowerCase(),f=$("#filterStatus").value,g=$("#filterGroup").value;
- $("#filterGroup").innerHTML=`<option value="">All groups</option>`+groups().map(x=>
-  `<option ${x===g?"selected":""}>${esc(x)}</option>`).join("");
+ const gs=groups(),sig=gs.join("");
+ if(sig!==_groupsSig){_groupsSig=sig; // rebuilding <option>s every keystroke is waste
+  $("#filterGroup").innerHTML=`<option value="">All groups</option>`+gs.map(x=>
+   `<option ${x===g?"selected":""}>${esc(x)}</option>`).join("")}
  const rows=db.contacts.filter(c=>(!f||c.status===f)&&(!g||c.group===g)&&
   (!q||displayName(c).toLowerCase().includes(q)||c.phone.includes(q)||c.tags.join(" ").toLowerCase().includes(q)));
  $("#contactRows").innerHTML=rows.slice(0,300).map(c=>`<tr>
@@ -265,7 +322,8 @@ function renderQueue(){
  $("#greetTpl").value=db.cfg.greetTpl;$("#dailyLimit").value=db.cfg.dailyLimit;
  $("#greetedToday").value=greetedToday()+" / "+db.cfg.dailyLimit;
  const left=Math.max(0,db.cfg.dailyLimit-greetedToday());
- const next=db.contacts.filter(c=>c.status==="pending").slice(0,left);
+ const next=[];for(const c of db.contacts){if(next.length>=left)break;
+  if(c.status==="pending")next.push(c)}
  $("#queueList").innerHTML=left===0?`<p class="notice ok">Daily limit reached. Come back tomorrow — gradual is safe.</p>`
   :next.length?next.map(c=>`<div class="row" style="border-bottom:1px solid var(--line);padding:8px 0">
     <div><b>${esc(displayName(c))}</b><div class="mut">+${esc(c.phone)}</div></div>
@@ -375,26 +433,43 @@ async function checkHealth(){try{const r=await fetch("/api/health");const h=awai
 /* ---------- actions ---------- */
 const importMeta=()=>({group:$("#importGroup").value.trim(),
  tags:$("#importTags").value.split(",").map(t=>t.trim()).filter(Boolean)});
+const nextFrame=()=>new Promise(r=>requestAnimationFrame(()=>setTimeout(r,0)));
+async function finishImport(base){
+ if(!_backend){$("#importMsg").textContent=base+
+  " Saved in this browser — uploads to D1 once the backend/PIN is connected.";return}
+ $("#importMsg").textContent=base+" Saving to D1…";
+ const ok=await flushSync((sent,total)=>{if(total>1000)
+  $("#importMsg").textContent=base+" Saving to D1… "+
+   sent.toLocaleString()+" / "+Math.max(total,sent).toLocaleString()});
+ $("#importMsg").textContent=base+(ok&&!_dirty.size
+  ?" Saved to D1 ✓ ("+db.contacts.length.toLocaleString()+" contacts total)."
+  :" D1 save not confirmed yet — kept here and retrying automatically; do not clear browser data.")}
 async function doImport(list,m,label){
  const r=addContacts(list,m.group,m.tags);
- const base=`${label}added ${r.added}, duplicates skipped ${r.dup}, invalid ${r.bad}.`;
- if(!_backend){$("#importMsg").textContent=base+
-  " Saved in this browser — uploads to D1 once the backend/PIN is connected.";return r}
- $("#importMsg").textContent=base+" Saving to D1…";
- const ok=await flushSync();
- $("#importMsg").textContent=base+(ok&&!_dirty.size
-  ?" Saved to D1 ✓ ("+db.contacts.length+" contacts total)."
-  :" D1 save not confirmed yet — kept here and retrying automatically; do not clear browser data.");
+ await finishImport(`${label}added ${r.added}, duplicates skipped ${r.dup}, invalid ${r.bad}.`);
  return r}
 $("#importPaste").onclick=async()=>{const m=importMeta();
+ $("#importMsg").textContent="Importing…";await nextFrame();
  await doImport(parsePaste($("#pasteBox").value),m,"");$("#pasteBox").value=""};
 $("#fileInput").onchange=async e=>{const files=[...e.target.files];
  e.target.value=""; // allow re-selecting the same file
- const m=importMeta();
- for(const f of files){const t=await f.text();
+ const m=importMeta(),parts=[];
+ // Parse+add every file first (yielding so status paints), then ONE
+ // diff/render/D1 flush — not a full save+render+sync per file.
+ for(const f of files){$("#importMsg").textContent="Reading "+f.name+"…";
+  await nextFrame();
+  const t=await f.text();
   const list=/\.vcf$/i.test(f.name)||/^BEGIN:VCARD/m.test(t)?parseVcf(t):parseCsv(t);
-  await doImport(list,m,f.name+": ")}};
-$("#search").oninput=renderContacts;$("#filterStatus").onchange=renderContacts;$("#filterGroup").onchange=renderContacts;
+  $("#importMsg").textContent="Importing "+f.name+" ("+
+   list.length.toLocaleString()+" entries)…";await nextFrame();
+  const r=addContacts(list,m.group,m.tags,{defer:true});
+  parts.push(`${f.name}: added ${r.added}, duplicates skipped ${r.dup}, invalid ${r.bad}.`)}
+ save();render();
+ await finishImport(parts.join(" "))};
+let _searchTimer=null;
+$("#search").oninput=()=>{clearTimeout(_searchTimer);
+ _searchTimer=setTimeout(renderContacts,150)}; // don't rescan 19k+ per keystroke
+$("#filterStatus").onchange=renderContacts;$("#filterGroup").onchange=renderContacts;
 document.addEventListener("change",e=>{const c=e.target.closest("[data-check]");
  if(c){db.checks[c.dataset.check]=c.checked;save();renderOnboard()}});
 document.addEventListener("click",e=>{
@@ -441,6 +516,7 @@ const clearAll=async()=>{const where=_backend?"ALL manager data, including the D
  if(!confirm("Delete "+where+"? Export a backup first if unsure."))return;
  if(_backend){try{await postJson("/api/state/clear","POST",{})}
   catch(e){alert("Backend clear failed: "+e.message);return}}
+ clearTimeout(_cacheTimer);
  localStorage.removeItem(KEY);localStorage.removeItem(KEY+"-deleted");location.reload()};
 $("#clearAll").onclick=clearAll;$("#clearAll2").onclick=clearAll;
 const backup=()=>download("fidetv-whatsapp-manager-backup.json",JSON.stringify(db,null,1),"application/json");
@@ -448,6 +524,7 @@ $("#exportBackup").onclick=backup;$("#exportBackup2").onclick=backup;
 $("#restoreFile").onchange=e=>{const f=e.target.files[0];if(!f)return;
  f.text().then(t=>{try{const data=JSON.parse(t);if(!data.contacts)throw 0;
   if(confirm("Restore backup with "+data.contacts.length+" contacts? This replaces current local data.")){
+   clearTimeout(_cacheTimer);
    try{localStorage.setItem(KEY,JSON.stringify(data))}catch(e){
     $("#restoreMsg").textContent="Backup too large for browser storage — import its contacts via CSV/VCF instead.";return}
    location.reload()}}

@@ -11,8 +11,12 @@ export async function sha256(t){const b=await crypto.subtle.digest("SHA-256",enc
  return[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("")}
 export const randToken=()=>{const a=new Uint8Array(32);crypto.getRandomValues(a);
  return[...a].map(x=>x.toString(16).padStart(2,"0")).join("")};
+const _schemaReady=new WeakSet();
 export async function ensureSchema(db){
  if(!db)return false;
+ // Memoized per isolate: re-running 9 CREATEs on every request made each
+ // 250-contact sync chunk pay a full extra D1 round-trip.
+ if(_schemaReady.has(db))return true;
  await db.batch([
   db.prepare("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)"),
   db.prepare("CREATE TABLE IF NOT EXISTS contacts (phone TEXT PRIMARY KEY, saved_name TEXT DEFAULT '', display_name TEXT DEFAULT '', real_name TEXT DEFAULT '', status TEXT DEFAULT 'pending', opted_in INTEGER DEFAULT 0, group_name TEXT DEFAULT '', tags TEXT DEFAULT '[]', added_at INTEGER, last_action TEXT DEFAULT '', last_inbound_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0)"),
@@ -23,7 +27,7 @@ export async function ensureSchema(db){
   db.prepare("CREATE TABLE IF NOT EXISTS workflows (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, trigger_text TEXT, cond TEXT DEFAULT 'always', action TEXT DEFAULT 'reply', value TEXT DEFAULT '')"),
   db.prepare("CREATE TABLE IF NOT EXISTS activity (id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT, at INTEGER)"),
   db.prepare("CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)")]);
- return true}
+ _schemaReady.add(db);return true}
 export async function getSetting(db,k,fb=null){const r=await db.prepare("SELECT value FROM settings WHERE key=?").bind(k).first();
  if(!r)return fb;try{return JSON.parse(r.value)}catch{return r.value}}
 export async function setSetting(db,k,v){await db.prepare(
@@ -58,23 +62,34 @@ export function contactStmt(db,c){
 export async function upsertContact(db,c){
  const stmt=contactStmt(db,c);if(!stmt)return null;
  await stmt.run();return normPhone(c.phone)}
-// Bulk import that survives large files: dedupe in-payload, fetch existing
-// rows in <=90-phone IN() chunks (D1 caps bound params at 100/query), then
-// write with db.batch() in <=100-statement chunks instead of 2 queries/contact.
+// Bulk import that survives large files: dedupe in-payload (Map, O(n)),
+// fetch existing rows in ONE json_each query (D1 caps bound params at
+// 100/query, so IN(?,?,…) needed a query per 90 phones), then write with
+// db.batch() in <=100-statement chunks, a few batches in flight at once.
 // Plain items {name,phone} never reset an existing contact's status/names;
 // full contact objects (offline-sync upload) update their fields.
+async function fetchExisting(db,phones){
+ const existing=new Map();if(!phones.length)return existing;
+ try{const rows=(await db.prepare(
+   "SELECT * FROM contacts WHERE phone IN (SELECT value FROM json_each(?))")
+   .bind(JSON.stringify(phones)).all()).results||[];
+  for(const r of rows)existing.set(r.phone,contactOut(r));return existing}
+ catch(e){/* json_each unavailable: fall back to <=90-phone IN() chunks */}
+ const jobs=[];
+ for(let i=0;i<phones.length;i+=90){const chunk=phones.slice(i,i+90);
+  jobs.push(db.prepare(
+   `SELECT * FROM contacts WHERE phone IN (${chunk.map(()=>"?").join(",")})`)
+   .bind(...chunk).all())}
+ for(const res of await Promise.all(jobs))
+  for(const r of res.results||[])existing.set(r.phone,contactOut(r));
+ return existing}
 export async function importContacts(db,list,{group="",tags=[]}={}){
  let added=0,dup=0,bad=0;const byPhone=new Map();
  for(const item of list||[]){const phone=normPhone(item?.phone);
   if(!validPhone(phone)){bad++;continue}
   if(byPhone.has(phone)){dup++;continue}
   byPhone.set(phone,{...item,phone})}
- const phones=[...byPhone.keys()],existing=new Map();
- for(let i=0;i<phones.length;i+=90){const chunk=phones.slice(i,i+90);
-  const rows=(await db.prepare(
-   `SELECT * FROM contacts WHERE phone IN (${chunk.map(()=>"?").join(",")})`)
-   .bind(...chunk).all()).results||[];
-  for(const r of rows)existing.set(r.phone,contactOut(r))}
+ const existing=await fetchExisting(db,[...byPhone.keys()]);
  const stmts=[];
  for(const[phone,item]of byPhone){const ex=existing.get(phone);let c;
   if(ex){dup++;const full=item.status!==undefined||item.realName!==undefined;
@@ -88,7 +103,9 @@ export async function importContacts(db,list,{group="",tags=[]}={}){
    lastAction:item.lastAction||"",lastInboundAt:item.lastInboundAt||0,
    updatedAt:item.updatedAt||now()}}
   const stmt=contactStmt(db,c);if(stmt)stmts.push(stmt)}
- for(let i=0;i<stmts.length;i+=100)await db.batch(stmts.slice(i,i+100));
+ const batches=[];for(let i=0;i<stmts.length;i+=100)batches.push(stmts.slice(i,i+100));
+ for(let i=0;i<batches.length;i+=4) // overlap round-trips, cap concurrency
+  await Promise.all(batches.slice(i,i+4).map(b=>db.batch(b)));
  return{added,dup,bad}}
 export async function logActivity(db,type){await db.prepare("INSERT INTO activity(type,at) VALUES(?,?)").bind(type,now()).run()}
 export async function sendWhatsApp(env,payload){

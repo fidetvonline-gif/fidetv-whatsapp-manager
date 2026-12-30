@@ -113,7 +113,7 @@ export async function onRequest({request,env,params}){
  if(path==="contacts/import"&&method==="POST"){
   const r=await importContacts(db,body.contacts||[],
    {group:body.group||"",tags:body.tags||[]});
-  await logActivity(db,"import");
+  if(body.log!==false)await logActivity(db,"import"); // sync chunks log once
   const total=(await db.prepare("SELECT COUNT(*) n FROM contacts").first())?.n??null;
   return json({ok:true,...r,total})}
  if(path==="contacts"&&method==="POST"){
